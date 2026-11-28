@@ -2,6 +2,7 @@ import * as vscode from "vscode";
 import { executeVscodeSuite } from "../../src/vscode-suites";
 import type { ComparisonResult } from "../../src/comparison/model";
 import { readEditorContract } from "../../src/core/editor-document";
+import { createValidationReviewPackage, parseValidationReviewPackage } from "../../src/core/review-package";
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
@@ -19,6 +20,32 @@ export async function run(): Promise<void> {
     testStates: Map<string, { completedRuns: number; stale: boolean; live: boolean; runs: { result?: { valid: boolean } }[] }>;
   } };
   assert(extension.isActive, "The browser extension entry point did not activate.");
+  const savedReview = createValidationReviewPackage({
+    source: "browser-fixture.validation.yaml",
+    createdAt: "2026-11-28T00:00:00Z",
+    runs: [{
+      target: "browser-fixture.csv",
+      status: "CANCELED",
+      error: "Bearer must-not-escape",
+      result: {
+        valid: true,
+        rowCount: 1,
+        columnCount: 1,
+        testCount: 1,
+        issueCount: 0,
+        errorCount: 0,
+        warningCount: 0,
+        truncated: false,
+        issues: []
+      }
+    }]
+  });
+  const savedReviewText = JSON.stringify(savedReview);
+  assert(savedReview.targets[0].status === "CANCELED", "Browser saved-review creation must not turn cancellation into PASS.");
+  assert(savedReview.targets[0].verdict === "not-assessed", "Canceled browser evidence must remain not assessed.");
+  assert(!savedReviewText.includes("must-not-escape"), "Browser saved-review evidence disclosed a credential-like value.");
+  assert(parseValidationReviewPackage(savedReviewText).schema === "incursa.validation-review-package/v1",
+    "The browser runtime did not round-trip the version-one saved-review contract.");
   const hooks = exports.testHooks;
   assert(hooks, "Real host test hooks must only be available in ExtensionMode.Test.");
   const liveCsv = vscode.Uri.joinPath(folder, "live-synthetic.csv");
