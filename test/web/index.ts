@@ -3,6 +3,8 @@ import { executeVscodeSuite } from "../../src/vscode-suites";
 import type { ComparisonResult } from "../../src/comparison/model";
 import { readEditorContract } from "../../src/core/editor-document";
 import { createValidationReviewPackage, parseValidationReviewPackage } from "../../src/core/review-package";
+import corpus from "../fixtures/ivl-corpus-v1.json";
+import { assertSharedIvlCorpus } from "../shared-ivl-corpus";
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
@@ -10,6 +12,9 @@ function assert(condition: unknown, message: string): asserts condition {
 
 export async function run(): Promise<void> {
   assert(vscode.env.uiKind === vscode.UIKind.Web, "The semantic comparison test must run in a real VS Code web host.");
+  const sharedCases = assertSharedIvlCorpus(corpus, "typescript-browser");
+  assert(sharedCases.length === 2 && sharedCases[0] === "required-empty" &&
+    sharedCases[1] === "partial-input-cannot-pass", "The browser shared-corpus scope drifted.");
   const folder = vscode.workspace.workspaceFolders?.[0]?.uri;
   assert(folder, "The web-host fixture workspace was not opened.");
   const extension = vscode.extensions.getExtension("incursa.csv-contract-vsce");
