@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import {
@@ -89,7 +89,7 @@ test("resolves pack-owned group refs relative to the defining pack", async () =>
     await writeFile(consumer, "# source marker\n");
     const packed = await resolveContractRulePacks(contract, consumer, fileSuiteIO);
     const resolved = await resolveGroupContracts(packed.contract, consumer, fileSuiteIO);
-    assert.equal(resolved.groupTests?.[0].resolvedSource?.toLowerCase(), child.toLowerCase());
+    assert.equal(resolved.groupTests?.[0].resolvedSource?.toLowerCase(), (await realpath(child)).toLowerCase());
     assert.equal(resolved.groupTests?.[0].resolvedContract?.schema.rowCount?.exact, 2);
   } finally {
     await rm(directory, { recursive: true, force: true });
