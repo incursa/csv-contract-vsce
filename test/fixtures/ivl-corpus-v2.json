@@ -1,0 +1,255 @@
+{
+  "$schema": "ivl-corpus-v2.schema.json",
+  "schemaVersion": 2,
+  "corpusId": "ivl-legacy-v1-conformance-v2",
+  "profile": "legacy-v1",
+  "cases": [
+    {
+      "id": "required-empty-fails", "family": "required-values",
+      "runtimeExpectations": { "legacy-dotnet": { "support": "supported" }, "tabular-dotnet": { "support": "supported" }, "typescript-node": { "support": "supported" }, "typescript-browser": { "support": "supported" } },
+      "rule": { "id": "amount-required", "kind": "required", "column": "amount" },
+      "binding": { "inputMode": "raw-lexical", "logicalColumns": ["amount"], "physicalColumns": ["amount"], "readableColumns": ["amount"], "coverage": "Complete", "processingState": "completed", "rejectedCount": 0 },
+      "rows": [{ "rowRef": "r1", "cells": { "amount": { "state": "value", "raw": "" } } }],
+      "expected": { "outcome": "Failed", "coverage": "Complete", "processingState": "completed", "rejectedCount": 0, "counts": { "applicable": 1, "resolved": 1, "failed": 1, "unevaluated": 0 }, "reasons": ["blank-not-allowed"], "findings": [{ "code": "blank-not-allowed", "rowRefs": ["r1"], "totalAffectedRows": 1 }] }
+    },
+    {
+      "id": "required-value-passes", "family": "required-values",
+      "runtimeExpectations": { "legacy-dotnet": { "support": "supported" }, "tabular-dotnet": { "support": "supported" }, "typescript-node": { "support": "not-claimed", "reason": "v2 pass pair not yet executed" }, "typescript-browser": { "support": "not-claimed", "reason": "v2 pass pair not yet executed" } },
+      "rule": { "id": "amount-required", "kind": "required", "column": "amount" },
+      "binding": { "inputMode": "raw-lexical", "logicalColumns": ["amount"], "physicalColumns": ["amount"], "readableColumns": ["amount"], "coverage": "Complete", "processingState": "completed", "rejectedCount": 0 },
+      "rows": [{ "rowRef": "r1", "cells": { "amount": { "state": "value", "raw": "1" } } }],
+      "expected": { "outcome": "Passed", "coverage": "Complete", "processingState": "completed", "rejectedCount": 0, "counts": { "applicable": 1, "resolved": 1, "failed": 0, "unevaluated": 0 }, "reasons": [], "findings": [] }
+    },
+    {
+      "id": "whitespace-blank-fails", "family": "required-values",
+      "runtimeExpectations": { "legacy-dotnet": { "support": "supported" }, "tabular-dotnet": { "support": "not-claimed", "reason": "blank profile adapter not yet executed" }, "typescript-node": { "support": "not-claimed", "reason": "v2 case not yet executed" }, "typescript-browser": { "support": "not-claimed", "reason": "v2 case not yet executed" } },
+      "rule": { "id": "name-required", "kind": "required", "column": "name" },
+      "binding": { "inputMode": "raw-lexical", "logicalColumns": ["name"], "physicalColumns": ["name"], "readableColumns": ["name"], "coverage": "Complete", "processingState": "completed", "rejectedCount": 0 },
+      "rows": [{ "rowRef": "r1", "cells": { "name": { "state": "value", "raw": "  \t" } } }],
+      "expected": { "outcome": "Failed", "coverage": "Complete", "processingState": "completed", "rejectedCount": 0, "counts": { "applicable": 1, "resolved": 1, "failed": 1, "unevaluated": 0 }, "reasons": ["blank-not-allowed"], "findings": [{ "code": "blank-not-allowed", "rowRefs": ["r1"], "totalAffectedRows": 1 }] }
+    },
+    {
+      "id": "explicit-null-fails", "family": "null-semantics",
+      "runtimeExpectations": { "legacy-dotnet": { "support": "supported" }, "tabular-dotnet": { "support": "not-claimed", "reason": "v2 null cell adapter not yet executed" }, "typescript-node": { "support": "not-claimed", "reason": "v2 null cell adapter not yet executed" }, "typescript-browser": { "support": "not-claimed", "reason": "v2 null cell adapter not yet executed" } },
+      "rule": { "id": "code-not-null", "kind": "not-null", "column": "code" },
+      "binding": { "inputMode": "raw-lexical", "logicalColumns": ["code"], "physicalColumns": ["code"], "readableColumns": ["code"], "coverage": "Complete", "processingState": "completed", "rejectedCount": 0 },
+      "rows": [{ "rowRef": "r1", "cells": { "code": { "state": "null" } } }],
+      "expected": { "outcome": "Failed", "coverage": "Complete", "processingState": "completed", "rejectedCount": 0, "counts": { "applicable": 1, "resolved": 1, "failed": 1, "unevaluated": 0 }, "reasons": ["null-not-allowed"], "findings": [{ "code": "null-not-allowed", "rowRefs": ["r1"], "totalAffectedRows": 1 }] }
+    },
+    {
+      "id": "raw-decimal-valid-passes", "family": "raw-decimal-grammar",
+      "runtimeExpectations": { "legacy-dotnet": { "support": "supported" }, "tabular-dotnet": { "support": "supported" }, "typescript-node": { "support": "not-claimed", "reason": "v2 pass pair not yet executed" }, "typescript-browser": { "support": "not-claimed", "reason": "raw decimal profile unavailable" } },
+      "rule": { "id": "amount-decimal", "kind": "decimal-text", "column": "amount" },
+      "binding": { "inputMode": "raw-lexical", "logicalColumns": ["amount"], "physicalColumns": ["amount"], "readableColumns": ["amount"], "coverage": "Complete", "processingState": "completed", "rejectedCount": 0 },
+      "rows": [{ "rowRef": "r1", "cells": { "amount": { "state": "value", "raw": "9007199254740993.01" } } }],
+      "expected": { "outcome": "Passed", "coverage": "Complete", "processingState": "completed", "rejectedCount": 0, "counts": { "applicable": 1, "resolved": 1, "failed": 0, "unevaluated": 0 }, "reasons": [], "findings": [] }
+    },
+    {
+      "id": "raw-decimal-malformed-fails", "family": "raw-decimal-grammar",
+      "runtimeExpectations": { "legacy-dotnet": { "support": "supported" }, "tabular-dotnet": { "support": "supported" }, "typescript-node": { "support": "supported" }, "typescript-browser": { "support": "not-claimed", "reason": "raw decimal profile unavailable" } },
+      "rule": { "id": "amount-decimal", "kind": "decimal-text", "column": "amount" },
+      "binding": { "inputMode": "raw-lexical", "logicalColumns": ["amount"], "physicalColumns": ["amount"], "readableColumns": ["amount"], "coverage": "Complete", "processingState": "completed", "rejectedCount": 0 },
+      "rows": [{ "rowRef": "r1", "cells": { "amount": { "state": "value", "raw": "12x" } } }],
+      "expected": { "outcome": "Failed", "coverage": "Complete", "processingState": "completed", "rejectedCount": 0, "counts": { "applicable": 1, "resolved": 1, "failed": 1, "unevaluated": 0 }, "reasons": ["invalid-decimal"], "findings": [{ "code": "invalid-decimal", "rowRefs": ["r1"], "totalAffectedRows": 1 }] }
+    },
+    {
+      "id": "unique-distinct-passes", "family": "uniqueness",
+      "runtimeExpectations": { "legacy-dotnet": { "support": "supported" }, "tabular-dotnet": { "support": "supported" }, "typescript-node": { "support": "not-claimed", "reason": "v2 pass pair not yet executed" }, "typescript-browser": { "support": "not-claimed", "reason": "unique profile unavailable" } },
+      "rule": { "id": "id-unique", "kind": "unique", "column": "id" },
+      "binding": { "inputMode": "raw-lexical", "logicalColumns": ["id"], "physicalColumns": ["id"], "readableColumns": ["id"], "coverage": "Complete", "processingState": "completed", "rejectedCount": 0 },
+      "rows": [{ "rowRef": "r1", "cells": { "id": { "state": "value", "raw": "A" } } }, { "rowRef": "r2", "cells": { "id": { "state": "value", "raw": "B" } } }],
+      "expected": { "outcome": "Passed", "coverage": "Complete", "processingState": "completed", "rejectedCount": 0, "counts": { "applicable": 2, "resolved": 2, "failed": 0, "unevaluated": 0 }, "reasons": [], "findings": [] }
+    },
+    {
+      "id": "unique-duplicate-fails", "family": "uniqueness",
+      "runtimeExpectations": {
+        "legacy-dotnet": { "support": "supported" },
+        "tabular-dotnet": { "support": "supported", "expected": { "outcome": "Failed", "coverage": "Complete", "processingState": "completed", "rejectedCount": 0, "counts": { "applicable": 2, "resolved": 2, "failed": 1, "unevaluated": 0 }, "reasons": ["duplicate"], "findings": [{ "code": "duplicate", "rowRefs": ["r2"], "totalAffectedRows": 1 }] } },
+        "typescript-node": { "support": "supported", "expected": { "outcome": "Failed", "coverage": "Complete", "processingState": "completed", "rejectedCount": 0, "counts": { "applicable": 2, "resolved": 2, "failed": 1, "unevaluated": 0 }, "reasons": ["duplicate"], "findings": [{ "code": "duplicate", "rowRefs": ["r2"], "totalAffectedRows": 1 }] } },
+        "typescript-browser": { "support": "not-claimed", "reason": "unique profile unavailable" }
+      },
+      "rule": { "id": "id-unique", "kind": "unique", "column": "id" },
+      "binding": { "inputMode": "raw-lexical", "logicalColumns": ["id"], "physicalColumns": ["id"], "readableColumns": ["id"], "coverage": "Complete", "processingState": "completed", "rejectedCount": 0 },
+      "rows": [{ "rowRef": "r1", "cells": { "id": { "state": "value", "raw": "A" } } }, { "rowRef": "r2", "cells": { "id": { "state": "value", "raw": "A" } } }],
+      "expected": { "outcome": "Failed", "coverage": "Complete", "processingState": "completed", "rejectedCount": 0, "counts": { "applicable": 2, "resolved": 2, "failed": 2, "unevaluated": 0 }, "reasons": ["duplicate"], "findings": [{ "code": "duplicate", "rowRefs": ["r1", "r2"], "totalAffectedRows": 2 }] }
+    },
+    {
+      "id": "allowed-value-passes", "family": "allowed-values",
+      "runtimeExpectations": { "legacy-dotnet": { "support": "supported" }, "tabular-dotnet": { "support": "not-claimed", "reason": "legacy-v1 allowed-value adapter not implemented" }, "typescript-node": { "support": "not-claimed", "reason": "v2 case not yet executed" }, "typescript-browser": { "support": "not-claimed", "reason": "v2 case not yet executed" } },
+      "rule": { "id": "column.status.allowedValues", "kind": "allowed-values", "column": "status", "values": ["OPEN", "CLOSED"] },
+      "binding": { "inputMode": "raw-lexical", "logicalColumns": ["status"], "physicalColumns": ["status"], "readableColumns": ["status"], "coverage": "Complete", "processingState": "completed", "rejectedCount": 0 },
+      "rows": [{ "rowRef": "r1", "cells": { "status": { "state": "value", "raw": "OPEN" } } }],
+      "expected": { "outcome": "Passed", "coverage": "Complete", "processingState": "completed", "rejectedCount": 0, "counts": { "applicable": 1, "resolved": 1, "failed": 0, "unevaluated": 0 }, "reasons": [], "findings": [] }
+    },
+    {
+      "id": "allowed-value-fails", "family": "allowed-values",
+      "runtimeExpectations": { "legacy-dotnet": { "support": "supported" }, "tabular-dotnet": { "support": "not-claimed", "reason": "legacy-v1 allowed-value adapter not implemented" }, "typescript-node": { "support": "not-claimed", "reason": "v2 case not yet executed" }, "typescript-browser": { "support": "not-claimed", "reason": "v2 case not yet executed" } },
+      "rule": { "id": "column.status.allowedValues", "kind": "allowed-values", "column": "status", "values": ["OPEN", "CLOSED"] },
+      "binding": { "inputMode": "raw-lexical", "logicalColumns": ["status"], "physicalColumns": ["status"], "readableColumns": ["status"], "coverage": "Complete", "processingState": "completed", "rejectedCount": 0 },
+      "rows": [{ "rowRef": "r1", "cells": { "status": { "state": "value", "raw": "PENDING" } } }],
+      "expected": { "outcome": "Failed", "coverage": "Complete", "processingState": "completed", "rejectedCount": 0, "counts": { "applicable": 1, "resolved": 1, "failed": 1, "unevaluated": 0 }, "reasons": ["value-not-allowed"], "findings": [{ "code": "value-not-allowed", "rowRefs": ["r1"], "totalAffectedRows": 1 }] }
+    },
+    {
+      "id": "regex-passes", "family": "pattern",
+      "runtimeExpectations": { "legacy-dotnet": { "support": "supported" }, "tabular-dotnet": { "support": "not-claimed", "reason": "regex policy remains profile-scoped" }, "typescript-node": { "support": "not-claimed", "reason": "v2 case not yet executed" }, "typescript-browser": { "support": "not-claimed", "reason": "v2 case not yet executed" } },
+      "rule": { "id": "column.code.matches", "kind": "regex", "column": "code", "pattern": "^[A-Z]{3}$" },
+      "binding": { "inputMode": "raw-lexical", "logicalColumns": ["code"], "physicalColumns": ["code"], "readableColumns": ["code"], "coverage": "Complete", "processingState": "completed", "rejectedCount": 0 },
+      "rows": [{ "rowRef": "r1", "cells": { "code": { "state": "value", "raw": "ABC" } } }],
+      "expected": { "outcome": "Passed", "coverage": "Complete", "processingState": "completed", "rejectedCount": 0, "counts": { "applicable": 1, "resolved": 1, "failed": 0, "unevaluated": 0 }, "reasons": [], "findings": [] }
+    },
+    {
+      "id": "regex-fails", "family": "pattern",
+      "runtimeExpectations": { "legacy-dotnet": { "support": "supported" }, "tabular-dotnet": { "support": "not-claimed", "reason": "regex policy remains profile-scoped" }, "typescript-node": { "support": "not-claimed", "reason": "v2 case not yet executed" }, "typescript-browser": { "support": "not-claimed", "reason": "v2 case not yet executed" } },
+      "rule": { "id": "column.code.matches", "kind": "regex", "column": "code", "pattern": "^[A-Z]{3}$" },
+      "binding": { "inputMode": "raw-lexical", "logicalColumns": ["code"], "physicalColumns": ["code"], "readableColumns": ["code"], "coverage": "Complete", "processingState": "completed", "rejectedCount": 0 },
+      "rows": [{ "rowRef": "r1", "cells": { "code": { "state": "value", "raw": "Ab1" } } }],
+      "expected": { "outcome": "Failed", "coverage": "Complete", "processingState": "completed", "rejectedCount": 0, "counts": { "applicable": 1, "resolved": 1, "failed": 1, "unevaluated": 0 }, "reasons": ["pattern-mismatch"], "findings": [{ "code": "pattern-mismatch", "rowRefs": ["r1"], "totalAffectedRows": 1 }] }
+    },
+    {
+      "id": "maximum-length-boundary-passes", "family": "length",
+      "runtimeExpectations": { "legacy-dotnet": { "support": "supported" }, "tabular-dotnet": { "support": "not-claimed", "reason": "legacy-v1 length adapter not implemented" }, "typescript-node": { "support": "not-claimed", "reason": "v2 case not yet executed" }, "typescript-browser": { "support": "not-claimed", "reason": "v2 case not yet executed" } },
+      "rule": { "id": "column.code.maxLength", "kind": "maximum-length", "column": "code", "maximum": 3 },
+      "binding": { "inputMode": "raw-lexical", "logicalColumns": ["code"], "physicalColumns": ["code"], "readableColumns": ["code"], "coverage": "Complete", "processingState": "completed", "rejectedCount": 0 },
+      "rows": [{ "rowRef": "r1", "cells": { "code": { "state": "value", "raw": "ABC" } } }],
+      "expected": { "outcome": "Passed", "coverage": "Complete", "processingState": "completed", "rejectedCount": 0, "counts": { "applicable": 1, "resolved": 1, "failed": 0, "unevaluated": 0 }, "reasons": [], "findings": [] }
+    },
+    {
+      "id": "maximum-length-fails", "family": "length",
+      "runtimeExpectations": { "legacy-dotnet": { "support": "supported" }, "tabular-dotnet": { "support": "not-claimed", "reason": "legacy-v1 length adapter not implemented" }, "typescript-node": { "support": "not-claimed", "reason": "v2 case not yet executed" }, "typescript-browser": { "support": "not-claimed", "reason": "v2 case not yet executed" } },
+      "rule": { "id": "column.code.maxLength", "kind": "maximum-length", "column": "code", "maximum": 3 },
+      "binding": { "inputMode": "raw-lexical", "logicalColumns": ["code"], "physicalColumns": ["code"], "readableColumns": ["code"], "coverage": "Complete", "processingState": "completed", "rejectedCount": 0 },
+      "rows": [{ "rowRef": "r1", "cells": { "code": { "state": "value", "raw": "ABCD" } } }],
+      "expected": { "outcome": "Failed", "coverage": "Complete", "processingState": "completed", "rejectedCount": 0, "counts": { "applicable": 1, "resolved": 1, "failed": 1, "unevaluated": 0 }, "reasons": ["maximum-length-exceeded"], "findings": [{ "code": "maximum-length-exceeded", "rowRefs": ["r1"], "totalAffectedRows": 1 }] }
+    },
+    {
+      "id": "exact-number-boundary-passes", "family": "numeric-comparison",
+      "runtimeExpectations": { "legacy-dotnet": { "support": "supported" }, "tabular-dotnet": { "support": "not-claimed", "reason": "legacy-v1 numeric equality adapter not implemented" }, "typescript-node": { "support": "not-claimed", "reason": "v2 exact-decimal case not yet executed" }, "typescript-browser": { "support": "not-claimed", "reason": "v2 exact-decimal case not yet executed" } },
+      "rule": { "id": "amount-exact", "kind": "number-equals", "column": "amount", "value": "9007199254740993.01" },
+      "binding": { "inputMode": "raw-lexical", "logicalColumns": ["amount"], "physicalColumns": ["amount"], "readableColumns": ["amount"], "coverage": "Complete", "processingState": "completed", "rejectedCount": 0 },
+      "rows": [{ "rowRef": "r1", "cells": { "amount": { "state": "value", "raw": "9007199254740993.01" } } }],
+      "expected": { "outcome": "Passed", "coverage": "Complete", "processingState": "completed", "rejectedCount": 0, "counts": { "applicable": 1, "resolved": 1, "failed": 0, "unevaluated": 0 }, "reasons": [], "findings": [] }
+    },
+    {
+      "id": "exact-number-adjacent-fails", "family": "numeric-comparison",
+      "runtimeExpectations": { "legacy-dotnet": { "support": "supported" }, "tabular-dotnet": { "support": "not-claimed", "reason": "legacy-v1 numeric equality adapter not implemented" }, "typescript-node": { "support": "not-claimed", "reason": "v2 exact-decimal case not yet executed" }, "typescript-browser": { "support": "not-claimed", "reason": "v2 exact-decimal case not yet executed" } },
+      "rule": { "id": "amount-exact", "kind": "number-equals", "column": "amount", "value": "9007199254740993.01" },
+      "binding": { "inputMode": "raw-lexical", "logicalColumns": ["amount"], "physicalColumns": ["amount"], "readableColumns": ["amount"], "coverage": "Complete", "processingState": "completed", "rejectedCount": 0 },
+      "rows": [{ "rowRef": "r1", "cells": { "amount": { "state": "value", "raw": "9007199254740993.02" } } }],
+      "expected": { "outcome": "Failed", "coverage": "Complete", "processingState": "completed", "rejectedCount": 0, "counts": { "applicable": 1, "resolved": 1, "failed": 1, "unevaluated": 0 }, "reasons": ["number-mismatch"], "findings": [{ "code": "number-mismatch", "rowRefs": ["r1"], "totalAffectedRows": 1 }] }
+    },
+    {
+      "id": "iso-date-boundary-passes", "family": "temporal-comparison",
+      "runtimeExpectations": { "legacy-dotnet": { "support": "supported" }, "tabular-dotnet": { "support": "not-claimed", "reason": "date profile adapter not implemented" }, "typescript-node": { "support": "not-claimed", "reason": "v2 date case not yet executed" }, "typescript-browser": { "support": "not-claimed", "reason": "v2 date case not yet executed" } },
+      "rule": { "id": "effective-before-cutoff", "kind": "date-on-or-before", "column": "effective", "value": "2026-11-29" },
+      "binding": { "inputMode": "raw-lexical", "logicalColumns": ["effective"], "physicalColumns": ["effective"], "readableColumns": ["effective"], "coverage": "Complete", "processingState": "completed", "rejectedCount": 0 },
+      "rows": [{ "rowRef": "r1", "cells": { "effective": { "state": "value", "raw": "2026-11-29" } } }],
+      "expected": { "outcome": "Passed", "coverage": "Complete", "processingState": "completed", "rejectedCount": 0, "counts": { "applicable": 1, "resolved": 1, "failed": 0, "unevaluated": 0 }, "reasons": [], "findings": [] }
+    },
+    {
+      "id": "iso-date-after-boundary-fails", "family": "temporal-comparison",
+      "runtimeExpectations": { "legacy-dotnet": { "support": "supported" }, "tabular-dotnet": { "support": "not-claimed", "reason": "date profile adapter not implemented" }, "typescript-node": { "support": "not-claimed", "reason": "v2 date case not yet executed" }, "typescript-browser": { "support": "not-claimed", "reason": "v2 date case not yet executed" } },
+      "rule": { "id": "effective-before-cutoff", "kind": "date-on-or-before", "column": "effective", "value": "2026-11-29" },
+      "binding": { "inputMode": "raw-lexical", "logicalColumns": ["effective"], "physicalColumns": ["effective"], "readableColumns": ["effective"], "coverage": "Complete", "processingState": "completed", "rejectedCount": 0 },
+      "rows": [{ "rowRef": "r1", "cells": { "effective": { "state": "value", "raw": "2026-11-30" } } }],
+      "expected": { "outcome": "Failed", "coverage": "Complete", "processingState": "completed", "rejectedCount": 0, "counts": { "applicable": 1, "resolved": 1, "failed": 1, "unevaluated": 0 }, "reasons": ["date-out-of-range"], "findings": [{ "code": "date-out-of-range", "rowRefs": ["r1"], "totalAffectedRows": 1 }] }
+    },
+    {
+      "id": "cross-column-equality-passes", "family": "cross-column-comparison",
+      "runtimeExpectations": { "legacy-dotnet": { "support": "supported" }, "tabular-dotnet": { "support": "not-claimed", "reason": "cross-column predicate adapter not implemented" }, "typescript-node": { "support": "not-claimed", "reason": "v2 case not yet executed" }, "typescript-browser": { "support": "not-claimed", "reason": "v2 case not yet executed" } },
+      "rule": { "id": "values-match", "kind": "equals-column", "column": "left", "otherColumn": "right" },
+      "binding": { "inputMode": "raw-lexical", "logicalColumns": ["left", "right"], "physicalColumns": ["left", "right"], "readableColumns": ["left", "right"], "coverage": "Complete", "processingState": "completed", "rejectedCount": 0 },
+      "rows": [{ "rowRef": "r1", "cells": { "left": { "state": "value", "raw": "same" }, "right": { "state": "value", "raw": "same" } } }],
+      "expected": { "outcome": "Passed", "coverage": "Complete", "processingState": "completed", "rejectedCount": 0, "counts": { "applicable": 1, "resolved": 1, "failed": 0, "unevaluated": 0 }, "reasons": [], "findings": [] }
+    },
+    {
+      "id": "cross-column-equality-fails", "family": "cross-column-comparison",
+      "runtimeExpectations": { "legacy-dotnet": { "support": "supported" }, "tabular-dotnet": { "support": "not-claimed", "reason": "cross-column predicate adapter not implemented" }, "typescript-node": { "support": "not-claimed", "reason": "v2 case not yet executed" }, "typescript-browser": { "support": "not-claimed", "reason": "v2 case not yet executed" } },
+      "rule": { "id": "values-match", "kind": "equals-column", "column": "left", "otherColumn": "right" },
+      "binding": { "inputMode": "raw-lexical", "logicalColumns": ["left", "right"], "physicalColumns": ["left", "right"], "readableColumns": ["left", "right"], "coverage": "Complete", "processingState": "completed", "rejectedCount": 0 },
+      "rows": [{ "rowRef": "r1", "cells": { "left": { "state": "value", "raw": "A" }, "right": { "state": "value", "raw": "B" } } }],
+      "expected": { "outcome": "Failed", "coverage": "Complete", "processingState": "completed", "rejectedCount": 0, "counts": { "applicable": 1, "resolved": 1, "failed": 1, "unevaluated": 0 }, "reasons": ["column-mismatch"], "findings": [{ "code": "column-mismatch", "rowRefs": ["r1"], "totalAffectedRows": 1 }] }
+    },
+    {
+      "id": "partial-input-cannot-pass", "family": "acquisition-completeness",
+      "runtimeExpectations": { "legacy-dotnet": { "support": "supported" }, "tabular-dotnet": { "support": "supported" }, "typescript-node": { "support": "supported" }, "typescript-browser": { "support": "supported" } },
+      "rule": { "id": "amount-required", "kind": "required", "column": "amount" },
+      "binding": { "inputMode": "raw-lexical", "logicalColumns": ["amount"], "physicalColumns": ["amount"], "readableColumns": ["amount"], "coverage": "Partial", "processingState": "not-started", "rejectedCount": 0 },
+      "rows": [{ "rowRef": "r1", "cells": { "amount": { "state": "value", "raw": "1" } } }],
+      "expected": { "outcome": "Unknown", "coverage": "Partial", "processingState": "not-started", "rejectedCount": 0, "counts": { "applicable": 0, "resolved": null, "failed": 0, "unevaluated": 1 }, "reasons": ["input-incomplete"], "findings": [] }
+    },
+    {
+      "id": "typed-acquisition-unavailable", "family": "typed-acquisition",
+      "runtimeExpectations": { "legacy-dotnet": { "support": "unsupported", "reason": "ValidationRow exposes raw string fields only" }, "tabular-dotnet": { "support": "not-claimed", "reason": "v2 typed adapter not yet executed" }, "typescript-node": { "support": "not-claimed", "reason": "v2 typed adapter not yet executed" }, "typescript-browser": { "support": "not-claimed", "reason": "v2 typed adapter not yet executed" } },
+      "rule": { "id": "typed-amount", "kind": "typed-number", "column": "amount" },
+      "binding": { "inputMode": "typed", "logicalColumns": ["amount"], "physicalColumns": ["amount"], "readableColumns": ["amount"], "coverage": "Unavailable", "processingState": "not-started", "rejectedCount": 0 },
+      "rows": [],
+      "expected": { "outcome": "Unsupported", "coverage": "Unavailable", "processingState": "not-started", "rejectedCount": 0, "counts": { "applicable": null, "resolved": 0, "failed": 0, "unevaluated": null }, "reasons": ["typed-acquisition-unavailable"], "findings": [] }
+    },
+    {
+      "id": "paired-acquisition-unavailable", "family": "paired-acquisition",
+      "runtimeExpectations": { "legacy-dotnet": { "support": "unsupported", "reason": "ValidationRow cannot retain paired raw and typed values" }, "tabular-dotnet": { "support": "not-claimed", "reason": "paired raw adapter ownership unresolved" }, "typescript-node": { "support": "not-claimed", "reason": "v2 paired adapter not yet executed" }, "typescript-browser": { "support": "not-claimed", "reason": "v2 paired adapter not yet executed" } },
+      "rule": { "id": "paired-amount", "kind": "paired-number", "column": "amount" },
+      "binding": { "inputMode": "paired", "logicalColumns": ["amount"], "physicalColumns": ["amount"], "readableColumns": ["amount"], "coverage": "Unavailable", "processingState": "not-started", "rejectedCount": 0 },
+      "rows": [],
+      "expected": { "outcome": "Unsupported", "coverage": "Unavailable", "processingState": "not-started", "rejectedCount": 0, "counts": { "applicable": null, "resolved": 0, "failed": 0, "unevaluated": null }, "reasons": ["paired-acquisition-unavailable"], "findings": [] }
+    },
+    {
+      "id": "row-missing-versus-null-unavailable", "family": "row-value-state",
+      "runtimeExpectations": { "legacy-dotnet": { "support": "unsupported", "reason": "missing field, null field, and configured null token collapse in the legacy value projection" }, "tabular-dotnet": { "support": "not-claimed", "reason": "v2 cell-state adapter not yet executed" }, "typescript-node": { "support": "not-claimed", "reason": "v2 cell-state adapter not yet executed" }, "typescript-browser": { "support": "not-claimed", "reason": "v2 cell-state adapter not yet executed" } },
+      "rule": { "id": "state-distinction", "kind": "value-state", "column": "code" },
+      "binding": { "inputMode": "raw-lexical", "logicalColumns": ["code"], "physicalColumns": ["code"], "readableColumns": ["code"], "coverage": "Unavailable", "processingState": "not-started", "rejectedCount": 0 },
+      "rows": [{ "rowRef": "missing", "cells": { "code": { "state": "missing" } } }, { "rowRef": "null", "cells": { "code": { "state": "null" } } }],
+      "expected": { "outcome": "Unsupported", "coverage": "Unavailable", "processingState": "not-started", "rejectedCount": 0, "counts": { "applicable": null, "resolved": 0, "failed": 0, "unevaluated": null }, "reasons": ["row-value-state-collapsed"], "findings": [] }
+    },
+    {
+      "id": "verified-order-pass", "family": "ordered-relations",
+      "runtimeExpectations": {
+        "legacy-dotnet": { "support": "not-claimed", "reason": "legacy ordered-rule shape is not the Tabular verified-order operation" },
+        "tabular-dotnet": { "support": "supported", "expected": { "outcome": "Passed", "coverage": "Complete", "processingState": "completed", "rejectedCount": 0, "counts": { "applicable": 2, "resolved": 2, "failed": 0, "unevaluated": 0 }, "reasons": [], "findings": [] } },
+        "typescript-node": { "support": "not-claimed", "reason": "verified-order adapter unavailable" },
+        "typescript-browser": { "support": "not-claimed", "reason": "verified-order adapter unavailable" }
+      },
+      "rule": { "id": "id-ordered", "kind": "ordered-ascending", "column": "id" },
+      "binding": { "inputMode": "raw-lexical", "logicalColumns": ["id"], "physicalColumns": ["id"], "readableColumns": ["id"], "coverage": "Complete", "processingState": "completed", "rejectedCount": 0 },
+      "rows": [{ "rowRef": "r1", "cells": { "id": { "state": "value", "raw": "A" } } }, { "rowRef": "r2", "cells": { "id": { "state": "value", "raw": "B" } } }],
+      "expected": { "outcome": "NotClaimed", "coverage": "Unavailable", "processingState": "not-started", "rejectedCount": 0, "counts": { "applicable": null, "resolved": 0, "failed": 0, "unevaluated": null }, "reasons": ["runtime-operation-not-claimed"], "findings": [] }
+    },
+    {
+      "id": "completed-group-boundary", "family": "grouped-validation",
+      "runtimeExpectations": {
+        "legacy-dotnet": { "support": "not-claimed", "reason": "legacy group-test shape is not the Tabular contiguous-group operation" },
+        "tabular-dotnet": { "support": "supported", "expected": { "outcome": "Failed", "coverage": "Complete", "processingState": "completed", "rejectedCount": 0, "counts": { "applicable": 2, "resolved": 2, "failed": 1, "unevaluated": 0 }, "reasons": ["group-count-out-of-range"], "findings": [{ "code": "group-count-out-of-range", "rowRefs": ["group-index:0"], "totalAffectedRows": 1 }] } },
+        "typescript-node": { "support": "not-claimed", "reason": "contiguous-group adapter unavailable" },
+        "typescript-browser": { "support": "not-claimed", "reason": "contiguous-group adapter unavailable" }
+      },
+      "rule": { "id": "id-group", "kind": "group-count-between", "column": "id", "minimum": 1, "maximum": 2 },
+      "binding": { "inputMode": "raw-lexical", "logicalColumns": ["id"], "physicalColumns": ["id"], "readableColumns": ["id"], "coverage": "Complete", "processingState": "completed", "rejectedCount": 0 },
+      "rows": [{ "rowRef": "a1", "cells": { "id": { "state": "value", "raw": "A" } } }, { "rowRef": "a2", "cells": { "id": { "state": "value", "raw": "A" } } }, { "rowRef": "a3", "cells": { "id": { "state": "value", "raw": "A" } } }, { "rowRef": "b1", "cells": { "id": { "state": "value", "raw": "B" } } }],
+      "expected": { "outcome": "NotClaimed", "coverage": "Unavailable", "processingState": "not-started", "rejectedCount": 0, "counts": { "applicable": null, "resolved": 0, "failed": 0, "unevaluated": null }, "reasons": ["runtime-operation-not-claimed"], "findings": [] }
+    },
+    {
+      "id": "temporal-gap-unavailable", "family": "temporal-gap",
+      "runtimeExpectations": { "legacy-dotnet": { "support": "not-claimed", "reason": "no general interval-gap rule exists" }, "tabular-dotnet": { "support": "not-claimed", "reason": "TimeSeries DetectGaps requires an IVL adapter and finished-series resource qualification" }, "typescript-node": { "support": "not-claimed", "reason": "temporal-gap adapter unavailable" }, "typescript-browser": { "support": "not-claimed", "reason": "temporal-gap adapter unavailable" } },
+      "rule": { "id": "period-gaps", "kind": "temporal-gap", "column": "effectiveFrom" },
+      "binding": { "inputMode": "typed", "logicalColumns": ["effectiveFrom", "effectiveTo"], "physicalColumns": ["effectiveFrom", "effectiveTo"], "readableColumns": ["effectiveFrom", "effectiveTo"], "coverage": "Unavailable", "processingState": "not-started", "rejectedCount": 0 },
+      "rows": [],
+      "expected": { "outcome": "NotClaimed", "coverage": "Unavailable", "processingState": "not-started", "rejectedCount": 0, "counts": { "applicable": null, "resolved": 0, "failed": 0, "unevaluated": null }, "reasons": ["temporal-gap-adapter-unavailable"], "findings": [] }
+    },
+    {
+      "id": "temporal-overlap-unavailable", "family": "temporal-overlap",
+      "runtimeExpectations": { "legacy-dotnet": { "support": "not-claimed", "reason": "no general interval-overlap rule exists" }, "tabular-dotnet": { "support": "not-claimed", "reason": "TimeSeries SweepOverlaps requires IVL adapter, ContainedBy policy, and output-bound qualification" }, "typescript-node": { "support": "not-claimed", "reason": "temporal-overlap adapter unavailable" }, "typescript-browser": { "support": "not-claimed", "reason": "temporal-overlap adapter unavailable" } },
+      "rule": { "id": "period-overlaps", "kind": "temporal-overlap", "column": "effectiveFrom" },
+      "binding": { "inputMode": "typed", "logicalColumns": ["effectiveFrom", "effectiveTo"], "physicalColumns": ["effectiveFrom", "effectiveTo"], "readableColumns": ["effectiveFrom", "effectiveTo"], "coverage": "Unavailable", "processingState": "not-started", "rejectedCount": 0 },
+      "rows": [],
+      "expected": { "outcome": "NotClaimed", "coverage": "Unavailable", "processingState": "not-started", "rejectedCount": 0, "counts": { "applicable": null, "resolved": 0, "failed": 0, "unevaluated": null }, "reasons": ["temporal-overlap-adapter-unavailable"], "findings": [] }
+    },
+    {
+      "id": "temporal-as-of-unavailable", "family": "temporal-as-of",
+      "runtimeExpectations": { "legacy-dotnet": { "support": "not-claimed", "reason": "ranked relationship lookup is not a general as-of contract" }, "tabular-dotnet": { "support": "not-claimed", "reason": "TimeSeries AsOfLookup requires IVL adapter and completeness/snapshot qualification" }, "typescript-node": { "support": "not-claimed", "reason": "temporal-as-of adapter unavailable" }, "typescript-browser": { "support": "not-claimed", "reason": "temporal-as-of adapter unavailable" } },
+      "rule": { "id": "relationship-as-of", "kind": "temporal-as-of", "column": "asOf" },
+      "binding": { "inputMode": "typed", "logicalColumns": ["asOf"], "physicalColumns": ["asOf"], "readableColumns": ["asOf"], "coverage": "Unavailable", "processingState": "not-started", "rejectedCount": 0 },
+      "rows": [],
+      "expected": { "outcome": "NotClaimed", "coverage": "Unavailable", "processingState": "not-started", "rejectedCount": 0, "counts": { "applicable": null, "resolved": 0, "failed": 0, "unevaluated": null }, "reasons": ["temporal-as-of-adapter-unavailable"], "findings": [] }
+    }
+  ]
+}
