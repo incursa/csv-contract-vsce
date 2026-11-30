@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { realpathSync } from "node:fs";
 import { readFile, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { parseDocument, stringify } from "yaml";
@@ -35,8 +34,7 @@ function contained(root: string, path: string): boolean {
 
 function validationSuiteIO(workspaceRoot?: string): SuiteIO {
   const root = workspaceRoot ? resolve(workspaceRoot) : undefined;
-  const realRoot = root ? realpathSync(root) : undefined;
-  const rootPromise = realRoot ? Promise.resolve(realRoot) : undefined;
+  const rootPromise = root ? realpath(root) : undefined;
   return {
     async read(location) {
       const actual = await realpath(resolve(location));
@@ -46,9 +44,9 @@ function validationSuiteIO(workspaceRoot?: string): SuiteIO {
     resolve(containing, reference) {
       validateLocalRef(reference);
       const target = resolve(dirname(containing), reference);
-      if (root && !contained(root, target) && realRoot && !contained(realRoot, target)) {
-        throw new Error(`Validation dependency escapes the configured workspace: ${reference}.`);
-      }
+      // The synchronous resolver may cross between Windows 8.3 and long path
+      // aliases. The read/canonical gates below enforce containment on real
+      // paths before any bytes are returned.
       return target;
     },
     async canonical(location) {
