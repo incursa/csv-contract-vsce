@@ -34,10 +34,11 @@ function contained(root: string, path: string): boolean {
 
 function validationSuiteIO(workspaceRoot?: string): SuiteIO {
   const root = workspaceRoot ? resolve(workspaceRoot) : undefined;
+  const rootPromise = root ? realpath(root) : undefined;
   return {
     async read(location) {
       const actual = await realpath(resolve(location));
-      if (root && !contained(root, actual)) throw new Error(`Validation dependency escapes the configured workspace: ${location}.`);
+      if (rootPromise && !contained(await rootPromise, actual)) throw new Error(`Validation dependency escapes the configured workspace: ${location}.`);
       return readFile(actual, "utf8");
     },
     resolve(containing, reference) {
@@ -48,7 +49,7 @@ function validationSuiteIO(workspaceRoot?: string): SuiteIO {
     },
     async canonical(location) {
       const actual = await realpath(resolve(location));
-      if (root && !contained(root, actual)) throw new Error(`Validation dependency escapes the configured workspace: ${location}.`);
+      if (rootPromise && !contained(await rootPromise, actual)) throw new Error(`Validation dependency escapes the configured workspace: ${location}.`);
       return canonical(actual);
     }
   };
