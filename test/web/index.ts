@@ -3,6 +3,10 @@ import { executeVscodeSuite } from "../../src/vscode-suites";
 import type { ComparisonResult } from "../../src/comparison/model";
 import { readEditorContract } from "../../src/core/editor-document";
 import { createValidationReviewPackage, parseValidationReviewPackage } from "../../src/core/review-package";
+import corpus from "../fixtures/ivl-corpus-v1.json";
+import { assertSharedIvlCorpus } from "../shared-ivl-corpus";
+import corpusV2 from "../fixtures/ivl-corpus-v2.json";
+import { assertSharedIvlCorpusV2 } from "../shared-ivl-corpus-v2";
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
@@ -10,6 +14,14 @@ function assert(condition: unknown, message: string): asserts condition {
 
 export async function run(): Promise<void> {
   assert(vscode.env.uiKind === vscode.UIKind.Web, "The semantic comparison test must run in a real VS Code web host.");
+  const sharedCases = assertSharedIvlCorpus(corpus, "typescript-browser");
+  assert(sharedCases.length === 2 && sharedCases[0] === "required-empty" &&
+    sharedCases[1] === "partial-input-cannot-pass", "The historical browser v1 shared-corpus scope drifted.");
+  const sharedV2 = assertSharedIvlCorpusV2(corpusV2, "typescript-browser");
+  assert(sharedV2.totalCases === 30 && sharedV2.unsupported.length === 0 && sharedV2.notClaimed.length === 28,
+    "The browser v2 disposition inventory drifted.");
+  assert(sharedV2.supported.length === 2 && sharedV2.supported[0] === "required-empty-fails" &&
+    sharedV2.supported[1] === "partial-input-cannot-pass", "The browser v2 supported scope drifted.");
   const folder = vscode.workspace.workspaceFolders?.[0]?.uri;
   assert(folder, "The web-host fixture workspace was not opened.");
   const extension = vscode.extensions.getExtension("incursa.csv-contract-vsce");

@@ -1,0 +1,115 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://incursa.dev/schemas/ivl-corpus-v2.schema.json",
+  "title": "IVL legacy-v1 shared conformance corpus v2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["$schema", "schemaVersion", "corpusId", "profile", "cases"],
+  "properties": {
+    "$schema": { "const": "ivl-corpus-v2.schema.json" },
+    "schemaVersion": { "const": 2 },
+    "corpusId": { "type": "string", "minLength": 1 },
+    "profile": { "const": "legacy-v1" },
+    "cases": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/case" } }
+  },
+  "$defs": {
+    "runtimeExpectation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["support"],
+      "properties": {
+        "support": { "enum": ["supported", "unsupported", "not-claimed"] },
+        "reason": { "type": "string", "minLength": 1 },
+        "expected": { "$ref": "#/$defs/expected" }
+      }
+    },
+    "cell": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state"],
+      "properties": {
+        "state": { "enum": ["value", "null", "missing"] },
+        "raw": { "type": "string" }
+      },
+      "allOf": [
+        { "if": { "properties": { "state": { "const": "value" } } }, "then": { "required": ["raw"] } },
+        { "if": { "properties": { "state": { "enum": ["null", "missing"] } } }, "then": { "not": { "required": ["raw"] } } }
+      ]
+    },
+    "row": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rowRef", "cells"],
+      "properties": {
+        "rowRef": { "type": "string", "minLength": 1 },
+        "cells": { "type": "object", "additionalProperties": { "$ref": "#/$defs/cell" } }
+      }
+    },
+    "counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["applicable", "resolved", "failed", "unevaluated"],
+      "properties": {
+        "applicable": { "type": ["integer", "null"], "minimum": 0 },
+        "resolved": { "type": ["integer", "null"], "minimum": 0 },
+        "failed": { "type": ["integer", "null"], "minimum": 0 },
+        "unevaluated": { "type": ["integer", "null"], "minimum": 0 }
+      }
+    },
+    "finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "rowRefs", "totalAffectedRows"],
+      "properties": {
+        "code": { "type": "string", "minLength": 1 },
+        "rowRefs": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },
+        "totalAffectedRows": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "expected": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["outcome", "coverage", "processingState", "rejectedCount", "counts", "reasons", "findings"],
+      "properties": {
+        "outcome": { "enum": ["Passed", "Failed", "Unknown", "Unsupported", "NotClaimed"] },
+        "coverage": { "enum": ["Complete", "Partial", "Unavailable"] },
+        "processingState": { "enum": ["completed", "not-started", "interrupted"] },
+        "rejectedCount": { "type": "integer", "minimum": 0 },
+        "counts": { "$ref": "#/$defs/counts" },
+        "reasons": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },
+        "findings": { "type": "array", "items": { "$ref": "#/$defs/finding" } }
+      }
+    },
+    "case": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "family", "runtimeExpectations", "rule", "binding", "rows", "expected"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+        "family": { "type": "string", "minLength": 1 },
+        "runtimeExpectations": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": { "$ref": "#/$defs/runtimeExpectation" }
+        },
+        "rule": { "type": "object", "required": ["id", "kind"], "additionalProperties": true },
+        "binding": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["inputMode", "logicalColumns", "physicalColumns", "readableColumns", "coverage", "processingState", "rejectedCount"],
+          "properties": {
+            "inputMode": { "enum": ["raw-lexical", "typed", "paired"] },
+            "logicalColumns": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },
+            "physicalColumns": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },
+            "readableColumns": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },
+            "coverage": { "enum": ["Complete", "Partial", "Unavailable"] },
+            "processingState": { "enum": ["completed", "not-started", "interrupted"] },
+            "rejectedCount": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "rows": { "type": "array", "items": { "$ref": "#/$defs/row" } },
+        "expected": { "$ref": "#/$defs/expected" }
+      }
+    }
+  }
+}

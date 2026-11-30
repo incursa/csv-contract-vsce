@@ -2,9 +2,14 @@
 
 ## Unreleased
 
+## 0.28.0
+
 - Added stable logical target selectors to checks and pinned rule-pack bindings. Omitted selectors continue to mean all targets.
 - Added suite member SQL target replacement with `merge` and complete `replace` modes while preserving logical target IDs and target-specific rule behavior.
 - CSV targets may now declare stable IDs. Contracts/rule packs remain `version: 1`; suites remain `suiteVersion: 1` because the new fields are additive.
+- Added a versioned shared IVL corpus consumed unchanged by Node and the real VS Code browser host.
+- Kept browser conformance profile-scoped and independent of a local .NET runtime; unsupported temporal, reconciliation, and acquisition profiles remain explicit.
+- Preserved the existing Marketplace identity, commands, settings, saved-review contracts, and version-1 validation formats.
 
 ## 0.27.0
 
