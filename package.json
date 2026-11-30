@@ -2,7 +2,7 @@
   "name": "csv-contract-vsce",
   "displayName": "Validation Workbench",
   "description": "Design and run reusable YAML validations for files and SQL Server tables.",
-  "version": "0.27.0",
+  "version": "0.28.0",
   "publisher": "incursa",
   "license": "Apache-2.0",
   "engines": {
