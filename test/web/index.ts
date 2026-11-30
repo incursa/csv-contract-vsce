@@ -18,7 +18,7 @@ export async function run(): Promise<void> {
   assert(sharedCases.length === 2 && sharedCases[0] === "required-empty" &&
     sharedCases[1] === "partial-input-cannot-pass", "The historical browser v1 shared-corpus scope drifted.");
   const sharedV2 = assertSharedIvlCorpusV2(corpusV2, "typescript-browser");
-  assert(sharedV2.totalCases === 29 && sharedV2.unsupported.length === 0 && sharedV2.notClaimed.length === 27,
+  assert(sharedV2.totalCases === 30 && sharedV2.unsupported.length === 0 && sharedV2.notClaimed.length === 28,
     "The browser v2 disposition inventory drifted.");
   assert(sharedV2.supported.length === 2 && sharedV2.supported[0] === "required-empty-fails" &&
     sharedV2.supported[1] === "partial-input-cannot-pass", "The browser v2 supported scope drifted.");

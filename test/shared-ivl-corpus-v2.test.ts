@@ -5,7 +5,7 @@ import { assertSharedIvlCorpusV2 } from "./shared-ivl-corpus-v2";
 
 test("Node runtime executes every supported v2 case and validates all dispositions", () => {
   assert.deepEqual(assertSharedIvlCorpusV2(corpus, "typescript-node"), {
-    totalCases: 29,
+    totalCases: 30,
     supported: ["required-empty-fails", "raw-decimal-malformed-fails", "unique-duplicate-fails", "partial-input-cannot-pass"],
     unsupported: [],
     notClaimed: [
@@ -15,8 +15,8 @@ test("Node runtime executes every supported v2 case and validates all dispositio
       "exact-number-adjacent-fails", "iso-date-boundary-passes", "iso-date-after-boundary-fails",
       "cross-column-equality-passes", "cross-column-equality-fails", "typed-acquisition-unavailable",
       "paired-acquisition-unavailable", "row-missing-versus-null-unavailable", "verified-order-pass",
-      "completed-group-boundary", "temporal-gap-unavailable", "temporal-overlap-unavailable",
-      "temporal-as-of-unavailable"
+      "completed-group-boundary", "temporal-gap-detected", "temporal-overlap-detected",
+      "temporal-as-of-missing", "reconciliation-difference"
     ]
   });
 });
