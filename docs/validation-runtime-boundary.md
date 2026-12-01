@@ -82,7 +82,7 @@ claims likewise require a cancellable acquisition path; synchronous
 in-memory CSV validation is not presented as that proof.
 
 The version-two shared corpus is consumed byte-for-byte with its canonical
-schema. The TypeScript Node profile currently executes 4 of 29 cases and
-records 25 as explicitly not claimed. The real browser host executes 2 of 29
-and records 27 as explicitly not claimed. Every non-executed disposition must
+schema. The TypeScript Node profile currently executes 4 of 30 cases and
+records 26 as explicitly not claimed. The real browser host executes 2 of 30
+and records 28 as explicitly not claimed. Every non-executed disposition must
 carry a reason, and the adapter rejects unconsumed fields on claimed rules.
