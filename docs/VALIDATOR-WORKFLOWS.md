@@ -308,7 +308,7 @@ Current boundaries:
 - Browser in-memory CSV work cannot be interrupted, and its completion is discarded when stale. Profile connection startup and active SQL requests are cancellation-aware; Windows integrated-authentication runs terminate their isolated worker. Node streaming CSV work is canceled at read, row-processing, and disk-backed finalization boundaries and removes its temporary stores before completion.
 - CSV targets share their contract baseline; heterogeneous schemas belong in independent suite members. SQL targets support baseline overrides.
 - Cross-checks require one target per participant. SQL pairs must share a connection; CSV/SQL pairs are not supported. SQL scopes require environment values.
-- Unique-key metadata records index names and ordinals, not foreign-key definitions or filtered-index expressions. Type/key impact still requires review.
+- SQL baselines retain foreign-key definitions, including ordered column pairs, and index definitions, including filter expressions, when catalog metadata is available. Unavailable catalog metadata remains explicitly unknown, and type/key impact still requires review.
 
 Remote database verification remains separately unperformed because it requires the owner's approval.
 Contracts remain `version: 1` and suites `suiteVersion: 1`. Existing literal values,
