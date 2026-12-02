@@ -64,7 +64,7 @@ export class RowSortStore {
   }
 
   private async *merge(paths: string[], signal?: AbortSignal): AsyncGenerator<OrderedRow> {
-    const interfaces = paths.map(path => createInterface({ input: createReadStream(path), crlfDelay: Infinity }));
+    const interfaces = paths.map(path => createInterface({ input: createReadStream(path, { signal }), crlfDelay: Infinity }));
     const readers = interfaces.map(reader => reader[Symbol.asyncIterator]());
     try {
       const heads = await Promise.all(readers.map(async reader => {
