@@ -84,6 +84,21 @@ test("bad-row workbook consolidates one target across test files with qualified 
   assert.match(matrix, /state="frozen"/);
 });
 
+test("workbook Read Me carries versioned credential-free manifest provenance", () => {
+  const bytes = badRowsXlsx([{ runId: "run-1", workId: "work-1", scope: "complete", target: "exports/source.csv", status: "FAIL", result }], {
+    title: "Synthetic validation package", packageIdentity: "contracts/source.csvtest.yaml", definition: { version: 1, password: "top-secret" },
+    toolVersion: "0.28.0", selectedScope: "all", sourceLabels: ["https://user:top-secret@example.test/source?token=top-secret"], evidenceMode: "aggregate-only"
+  });
+  const text = Object.values(unzipSync(bytes)).map(value => strFromU8(value)).join("\n");
+  assert.match(text, /incursa\.validation-package-manifest\/v1/);
+  assert.match(text, /Package schema version/);
+  assert.match(text, /Validation Workbench 0\.28\.0/);
+  assert.match(text, /sha256-[0-9a-f]{64}/);
+  assert.match(text, /aggregate-only/);
+  assert.match(text, /intentionally excludes source-row detail/);
+  assert.doesNotMatch(text, /top-secret/);
+});
+
 test("rules sheet is an explicit per-target matrix and canonicalizes trusted source metadata", () => {
   const passing: ValidationResult = { ...result, valid: true, issueCount: 0, errorCount: 0, issues: [], ruleOutcomes: [{ id: "status-rule", name: "Status rule", selected: 2, passed: 2, failed: 0 }] };
   const files = unzipSync(badRowsXlsx([

@@ -429,6 +429,9 @@ async function exportSavedRun(args: ParsedArgs): Promise<number> {
   }));
   const redacted = redactIssueExportRuns(exportedRuns, args.includeDetails ? { mode: "detail" } : { mode: "aggregate-only" });
   const runs: BadRowsRun[] = redacted.runs.map(run => ({
+    runId: run.runId,
+    workId: run.workId,
+    scope: run.scope,
     target: run.target,
     status: run.status,
     evaluatedAt: run.evaluatedAt,
@@ -437,7 +440,13 @@ async function exportSavedRun(args: ParsedArgs): Promise<number> {
   }));
   const written = await writeBadRowsXlsxFile(runs, {
     title: `Validation review: ${review.source.reference}`,
-    testLabel: review.source.reference
+    testLabel: review.source.reference,
+    packageIdentity: review.source.reference,
+    definitionFingerprint: review.source.fingerprint,
+    toolVersion: review.tool.version,
+    selectedScope: runs.map(run => run.scope).filter((value): value is string => !!value),
+    sourceLabels: review.provenance.definitions.map(definition => definition.source),
+    evidenceMode: args.includeDetails ? "detail" : "aggregate-only"
   }, destination, { overwrite: args.force });
   const detail = args.includeDetails ? "retained redacted detail included" : "aggregate-only evidence";
   console.log(`Created ${written.path} (${written.sheets} sheets, ${written.rows.toLocaleString()} workbook rows, ${formatBytes(written.bytes)}; ${detail}).`);

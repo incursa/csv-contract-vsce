@@ -1,5 +1,7 @@
 import type { ValidationResult } from "./core/model";
 import { rowsToCsv } from "./comparison/evidence";
+import { createPackageManifest, parsePackageManifest, type PackageManifestOptions, type ValidationPackageManifest } from "./core/package-manifest";
+import { reviewFingerprint } from "./core/review-package";
 
 export interface IssueExportRun {
   runId?: string;
@@ -7,6 +9,7 @@ export interface IssueExportRun {
   evaluatedAt?: string;
   scope?: string;
   target: string;
+  spec?: string;
   result?: ValidationResult;
   status?: string;
   error?: string;
@@ -14,6 +17,7 @@ export interface IssueExportRun {
 
 export interface ValidationRunExport {
   schema: "incursa.csv-contract-results/v1";
+  manifest: ValidationPackageManifest;
   contract: string;
   exportedAt?: string;
   totals: {
@@ -29,24 +33,33 @@ export interface ValidationRunExport {
   runs: IssueExportRun[];
 }
 
-export function createValidationRunExport(contract: string, runs: IssueExportRun[]): ValidationRunExport {
-  const issues = runs.reduce((total, run) => total + (run.result?.issueCount ?? 0), 0);
-  const retainedIssueDetails = runs.reduce((total, run) => total + (run.result?.issues.length ?? 0), 0);
+function compare(left: string, right: string): number { return left < right ? -1 : left > right ? 1 : 0; }
+
+function ordered(runs: IssueExportRun[]): IssueExportRun[] {
+  return [...runs].sort((left, right) => compare(left.target, right.target) || compare(left.spec ?? "", right.spec ?? "") ||
+    compare(left.runId ?? "", right.runId ?? "") || compare(left.workId ?? "", right.workId ?? ""));
+}
+
+export function createValidationRunExport(contract: string, runs: IssueExportRun[], options: PackageManifestOptions = {}): ValidationRunExport {
+  const orderedRuns = ordered(runs);
+  const issues = orderedRuns.reduce((total, run) => total + (run.result?.issueCount ?? 0), 0);
+  const retainedIssueDetails = orderedRuns.reduce((total, run) => total + (run.result?.issues.length ?? 0), 0);
   return {
     schema: "incursa.csv-contract-results/v1",
+    manifest: createPackageManifest(contract, orderedRuns, { ...options, identity: options.identity ?? contract }),
     contract,
     exportedAt: new Date().toISOString(),
     totals: {
-      targets: runs.length,
-      passed: runs.filter((run) => (run.result?.valid && run.result.preview?.scope !== "sample" && (!run.status || run.status === "PASS"))).length,
-      rowsScanned: runs.reduce((total, run) => total + (run.result?.rowCount ?? 0), 0),
-      errors: runs.reduce((total, run) => total + (run.result?.errorCount ?? 0), 0),
-      warnings: runs.reduce((total, run) => total + (run.result?.warningCount ?? 0), 0),
+      targets: orderedRuns.length,
+      passed: orderedRuns.filter((run) => (run.result?.valid && run.result.preview?.scope !== "sample" && (!run.status || run.status === "PASS"))).length,
+      rowsScanned: orderedRuns.reduce((total, run) => total + (run.result?.rowCount ?? 0), 0),
+      errors: orderedRuns.reduce((total, run) => total + (run.result?.errorCount ?? 0), 0),
+      warnings: orderedRuns.reduce((total, run) => total + (run.result?.warningCount ?? 0), 0),
       issues,
       retainedIssueDetails,
       issueDetailsComplete: issues === retainedIssueDetails
     },
-    runs
+    runs: orderedRuns
   };
 }
 
@@ -126,19 +139,41 @@ export function parseValidationRunExport(text: string): ValidationRunExport {
     if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(`Results JSON run ${index + 1} is invalid.`);
     const run = value as Record<string, unknown>;
     if (typeof run.target !== "string" || !run.target.trim()) throw new Error(`Results JSON run ${index + 1} has no target.`);
-    if (run.error !== undefined && typeof run.error !== "string") throw new Error(`Results JSON run ${index + 1} has an invalid execution error.`);
+    if (["runId", "workId", "evaluatedAt", "scope", "spec", "status", "error"].some(field => run[field] !== undefined && typeof run[field] !== "string")) {
+      throw new Error(`Results JSON run ${index + 1} has invalid completed-run metadata.`);
+    }
     return { ...(run as unknown as IssueExportRun), result: run.result === undefined ? undefined : validationResult(run.result, index + 1) };
   });
   if (!runs.length) throw new Error("Results JSON contains no target runs to review.");
   const parsed = createValidationRunExport(exportValue.contract, runs);
-  return { ...parsed, exportedAt: typeof exportValue.exportedAt === "string" ? exportValue.exportedAt : undefined };
+  let manifest: ValidationPackageManifest | undefined;
+  if (exportValue.manifest !== undefined) {
+    manifest = parsePackageManifest(exportValue.manifest);
+    if (manifest.identity.kind !== "contract" || manifest.identity.id !== exportValue.contract) throw new Error("Results JSON manifest identity does not match its contract.");
+    const expected = createPackageManifest(exportValue.contract, runs, { kind: "contract", identity: manifest.identity.id,
+      definitionFingerprint: manifest.identity.definitionFingerprint, toolVersion: manifest.tool.version, selectedScope: manifest.selectedScope,
+      sourceLabels: manifest.sourceLabels, evidenceMode: manifest.evidence.mode, notices: manifest.completenessNotices });
+    if (reviewFingerprint(expected) !== reviewFingerprint(manifest)) throw new Error("Results JSON manifest does not match its completed-run payload.");
+  }
+  return { ...parsed, ...(manifest === undefined ? {} : { manifest }),
+    exportedAt: typeof exportValue.exportedAt === "string" ? exportValue.exportedAt : undefined };
 }
 
-export function validationRunExportJson(contract: string, runs: IssueExportRun[]): string {
-  return `${JSON.stringify(createValidationRunExport(contract, runs), null, 2)}\n`;
+export function validationRunExportJson(contract: string, runs: IssueExportRun[], options: PackageManifestOptions = {}): string {
+  return `${JSON.stringify(createValidationRunExport(contract, runs, options), null, 2)}\n`;
 }
 
-export function issueRunsToCsv(runs: IssueExportRun[], context?: unknown): string {
+const legacyRunHeaders = ["RunId", "WorkId", "EvaluatedAt", "EvaluationScope", "Status", "ExportScope", "TotalIssues", "RetainedIssues", "DetailsLimited"];
+const manifestHeaders = ["ManifestSchema", "PackageSchemaVersion", "ToolName", "ToolVersion", "PackageKind", "PackageIdentity", "DefinitionFingerprint", "PackageRunId", "ManifestEvaluatedAt", "SelectedScope", "SourceLabels", "Targets", "EvidenceMode", "EvidenceRetention", "Sampled", "Truncated", "EvaluationComplete", "EvidenceComplete", "CompletenessNotices"];
+
+function manifestValues(manifest: ValidationPackageManifest): string[] {
+  return [manifest.schema, String(manifest.packageSchemaVersion), manifest.tool.name, manifest.tool.version, manifest.identity.kind, manifest.identity.id,
+    manifest.identity.definitionFingerprint ?? "", manifest.run.id, manifest.run.evaluatedAt ?? "", JSON.stringify(manifest.selectedScope), JSON.stringify(manifest.sourceLabels),
+    JSON.stringify(manifest.targets), manifest.evidence.mode, JSON.stringify(manifest.evidence.retention), String(manifest.evidence.sampled),
+    String(manifest.evidence.truncated), String(manifest.evidence.evaluationComplete), String(manifest.evidence.complete), JSON.stringify(manifest.completenessNotices)];
+}
+
+export function issueRunsToCsv(runs: IssueExportRun[], context?: unknown, options?: PackageManifestOptions): string {
   const columns = [
     "Target",
     "Severity",
@@ -155,9 +190,11 @@ export function issueRunsToCsv(runs: IssueExportRun[], context?: unknown): strin
     "AggregateContext",
     "EvidenceLimited"
   ];
-  const extended = context !== undefined || runs.some(run => run.runId);
+  const orderedRuns = ordered(runs);
+  const extended = context !== undefined || orderedRuns.some(run => run.runId);
+  const manifest = options ? createPackageManifest(options.identity ?? "validation-package", orderedRuns, options) : undefined;
   const metadata = (run: IssueExportRun) => extended ? [run.runId ?? "", run.workId ?? "", run.evaluatedAt ?? "", run.scope ?? "", run.status ?? (run.result?.valid ? "PASS" : "FAIL"), JSON.stringify(context ?? {}), String(run.result?.issueCount ?? 0), String(run.result?.issues.length ?? 0), String(run.result?.truncated ?? false)] : [];
-  const rows = runs.flatMap((run) => (run.result?.issues ?? []).map((issue) => [
+  const rows = orderedRuns.flatMap((run) => (run.result?.issues ?? []).map((issue) => [
     run.target,
     issue.severity ?? "error",
     issue.level,
@@ -171,12 +208,13 @@ export function issueRunsToCsv(runs: IssueExportRun[], context?: unknown): strin
     JSON.stringify(issue.evidence?.samples.flatMap(sample => sample.primary ? [sample.primary] : []) ?? []),
     JSON.stringify(issue.evidence?.samples.flatMap(sample => sample.related ?? []) ?? []),
     JSON.stringify(issue.evidence?.aggregate ?? {}),
-    String(issue.evidence?.limited ?? false), ...metadata(run)
+    String(issue.evidence?.limited ?? false), ...metadata(run), ...(manifest ? manifestValues(manifest) : [])
   ]));
-  for (const run of runs) {
-    if (run.error) rows.push([run.target, run.status ?? "ERROR", "execution", "", "", "", "", run.error, "", "", "[]", "[]", "{}", "false", ...metadata(run)]);
-    else if (extended && !run.result?.issues.length) rows.push([run.target, "", "summary", "", "", "", "", "No retained issue details in this scope.", "", "", "[]", "[]", "{}", "false", ...metadata(run)]);
+  for (const run of orderedRuns) {
+    if (run.error) rows.push([run.target, run.status ?? "ERROR", "execution", "", "", "", "", run.error, "", "", "[]", "[]", "{}", "false", ...metadata(run), ...(manifest ? manifestValues(manifest) : [])]);
+    else if ((extended || manifest) && !run.result?.issues.length) rows.push([run.target, "", "summary", "", "", "", "", "No retained issue details in this scope.", "", "", "[]", "[]", "{}", "false", ...metadata(run), ...(manifest ? manifestValues(manifest) : [])]);
   }
-  if (extended) columns.push("RunId", "WorkId", "EvaluatedAt", "EvaluationScope", "Status", "ExportScope", "TotalIssues", "RetainedIssues", "DetailsLimited");
+  if (extended) columns.push(...legacyRunHeaders);
+  if (manifest) columns.push(...manifestHeaders);
   return rowsToCsv(columns, rows);
 }
