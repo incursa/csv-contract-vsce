@@ -37,7 +37,7 @@ this table distinguishes implemented code from outstanding acceptance work.
 | Previews | Explicit selected CSV/SQL source; sample or complete scope; real selected/pass/fail counts; bounded passing/failing conditional examples; aggregate row/group results; distinct SAMPLED status | Samples are first/unordered rows, not statistical; complete SQL previews may read the scope into memory |
 | Live execution | Explicit enable/pause/cancel; initial execution; valid edits/reloads; serial debounce; dependency watchers; stale suppression; affected reruns; bounded SQL timeout/retry; interruptible Node streaming CSV reads, disk-backed finalization, profile connection startup, active requests, and isolated Windows SQL workers | Browser in-memory CSV evaluation cannot be interrupted; later runs wait |
 | Connections/results | Shared/bulk connection editing; provenance; preflight; searchable failures; rule navigation; selected issue exports with run metadata; progress and selected reruns | Search covers retained details only |
-| History/templates/cross-table | Stable-rule aggregate history comparisons; configurable retention; parameterized ordinary-rule templates; independently scoped same-connection relational checks; coverage diagnostics | Linked templates remain optional future work; cross-connection checks are unsupported |
+| History/templates/cross-table | Stable-rule aggregate history comparisons; configurable retention; independent template copies; pinned local linked templates with deterministic resolution, provenance and explicit update diffs; independently scoped same-connection relational checks; coverage diagnostics | Remote or executable templates and silent updates are unsupported; cross-connection checks are unsupported |
 
 Verified locally for 0.15.0: 108 passing regression tests (one opt-in acceptance test
 skipped by default), separately passing 23-contract McKee offline acceptance
@@ -276,9 +276,13 @@ filtered export contains exactly the selected scope with its limitations recorde
 ## 9. Reusable templates and cross-table validations
 
 Templates can package common rule groups with named parameters, such as an audit
-column set or a standard employee identifier policy. Start with inserting normal
-rules; consider linked templates later with explicit versioning, update previews,
-and per-contract parameters. Never silently change existing rules when a template changes.
+column set or a standard employee identifier policy. Inserted rules are ordinary
+independent copies. Linked templates use local relative references with immutable
+identity, exact version, SHA-256, per-contract parameters and a reviewed expanded
+snapshot. Resolution is deterministic in CLI and Workbench hosts. Source drift is
+stale/invalid until the user reviews the rule diff and explicitly confirms the
+new version, fingerprint and snapshot. Never silently change existing rules when
+a template changes.
 
 Cross-table checks can cover orphan records, foreign-key relationships, matching
 totals, and expected populations. Declare participating members and dependencies

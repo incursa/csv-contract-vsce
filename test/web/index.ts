@@ -106,6 +106,53 @@ export async function run(): Promise<void> {
   livePanel.dispose();
   await vscode.workspace.fs.delete(liveSuite);
   await vscode.workspace.fs.delete(liveCsv);
+
+  const sha256 = async (text: string): Promise<string> => {
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+    return [...new Uint8Array(digest)].map(value => value.toString(16).padStart(2, "0")).join("");
+  };
+  const linkedCsv = vscode.Uri.joinPath(folder, "linked-live.csv");
+  const nestedTemplate = vscode.Uri.joinPath(folder, "nested.template.yaml");
+  const rootTemplate = vscode.Uri.joinPath(folder, "root.template.yaml");
+  const linkedContract = vscode.Uri.joinPath(folder, "linked-live.validation.yaml");
+  const nestedText = 'templateVersion: 1\nid: nested\nversion: "1"\nname: Nested\nrules:\n  - id: ready\n    expect: {column: Status, operator: equals, value: Ready}\n';
+  const snapshot = '      - id: ready\n        expect: {column: Status, operator: equals, value: Ready}\n';
+  const nestedHash = await sha256(nestedText);
+  const rootText = `templateVersion: 1\nid: root\nversion: "1"\nname: Root\nuses:\n  - id: nested-use\n    ref: ./nested.template.yaml\n    template: nested\n    version: "1"\n    sha256: ${nestedHash}\n    snapshot:\n${snapshot}rules: []\n`;
+  const rootHash = await sha256(rootText);
+  const contractText = `version: 1\ntargets: [{path: ./linked-live.csv}]\nschema: {columns: {Id: {presence: required}, Status: {presence: required}}}\nlinkedTemplates:\n  - id: root-use\n    ref: ./root.template.yaml\n    template: root\n    version: "1"\n    sha256: ${rootHash}\n    snapshot:\n${snapshot}`;
+  await Promise.all([
+    vscode.workspace.fs.writeFile(linkedCsv, new TextEncoder().encode("Id,Status\n1,Ready\n")),
+    vscode.workspace.fs.writeFile(nestedTemplate, new TextEncoder().encode(nestedText)),
+    vscode.workspace.fs.writeFile(rootTemplate, new TextEncoder().encode(rootText)),
+    vscode.workspace.fs.writeFile(linkedContract, new TextEncoder().encode(contractText))
+  ]);
+  const linkedDoc = await vscode.workspace.openTextDocument(linkedContract);
+  const linkedPanel = vscode.window.createWebviewPanel("validatorHostTest", "Nested dependency live test", vscode.ViewColumn.Active, {});
+  await hooks.resolveContractEditor(linkedDoc, linkedPanel);
+  const linkedKey = `${linkedContract.toString()}#`;
+  const linkedSend = hooks.testActions.get(linkedKey)!;
+  await linkedSend({ type: "ready" });
+  await linkedSend({ type: "live" });
+  await until(() => hooks.testStates.get(linkedKey)?.completedRuns === 1, "Nested linked-template rules must execute in the single-contract Workbench.");
+  assert(hooks.testStates.get(linkedKey)?.runs[0].result?.valid === true, "The pinned nested linked rule should pass initially.");
+  await vscode.workspace.fs.writeFile(nestedTemplate, new TextEncoder().encode(nestedText.replace('version: "1"', 'version: "2"')));
+  await until(() => hooks.testStates.get(linkedKey)?.stale === true, "A nested linked-template change must mark prior results stale.");
+  assert(hooks.testStates.get(linkedKey)?.completedRuns === 1, "A mismatched nested template must fail closed instead of producing a new PASS.");
+  await vscode.workspace.fs.writeFile(nestedTemplate, new TextEncoder().encode(nestedText));
+  await until(() => hooks.testStates.get(linkedKey)?.completedRuns === 2 && hooks.testStates.get(linkedKey)?.stale === false,
+    "Restoring the exact pinned nested bytes must revalidate the Workbench.");
+  await vscode.workspace.fs.delete(nestedTemplate);
+  await until(() => hooks.testStates.get(linkedKey)?.stale === true, "Deleting a nested linked template must mark prior results stale.");
+  assert(hooks.testStates.get(linkedKey)?.completedRuns === 2, "A deleted nested template must not leave a fresh PASS run.");
+  await linkedSend({ type: "live" });
+  linkedPanel.dispose();
+  await Promise.all([
+    vscode.workspace.fs.delete(linkedContract),
+    vscode.workspace.fs.delete(rootTemplate),
+    vscode.workspace.fs.delete(linkedCsv)
+  ]);
+
   const suiteUri = vscode.Uri.joinPath(folder, "offline.csvsuite.yaml");
   await vscode.workspace.fs.writeFile(suiteUri, new TextEncoder().encode("suiteVersion: 1\nid: web-check\nmembers:\n  - id: missing\n    ref: ./does-not-exist.csvtest.yaml\n  - id: database\n    contract:\n      version: 1\n      schema: {columns: {Id: {presence: required}}}\n      sqlServer: {connection: offline, schema: dbo, table: Synthetic}\n"));
   const suiteReport = await executeVscodeSuite(suiteUri);

@@ -35,6 +35,28 @@ test("suite Workbench shows independent members, filters, and sends actions only
   dom.window.close();
 });
 
+test("suite Workbench exposes verified linked-template provenance", () => {
+  const linked = structuredClone(suite);
+  linked.members[0].linkedTemplateProvenance = [{
+    bindingId: "employee-policy",
+    source: "file:///templates/employee.template.yaml",
+    template: "employee-policy",
+    version: "2.1.0",
+    sha256: "a".repeat(64),
+    parameters: { column: "EmployeeId" }
+  }];
+  const dom = new JSDOM(renderSuiteWorkbench({ suite: linked }, "test"), {
+    runScripts: "dangerously",
+    beforeParse(window) { Object.assign(window, { acquireVsCodeApi: () => ({ postMessage: () => {}, getState: () => undefined, setState: () => {} }) }); }
+  });
+  const text = dom.window.document.querySelector('[data-member="employees"]')!.textContent!;
+  assert.match(text, /Linked templates/);
+  assert.match(text, /employee-policy@2\.1\.0/);
+  assert.match(text, new RegExp("a{64}"));
+  assert.match(text, /templates\/employee\.template\.yaml/);
+  dom.window.close();
+});
+
 test("suite Workbench shows effective target policy provenance and emits explicit policy edits", () => {
   const messages: unknown[] = [];
   const policySuite = { id: "policy", source: "file:///suite.csvsuite.yaml", isSuite: true,
