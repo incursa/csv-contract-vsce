@@ -19,7 +19,13 @@ export async function createStandaloneWorkbookDownload(
     const runs = redactIssueExportRuns(review.targets, { mode: "aggregate-only" }).runs;
     await writeBadRowsXlsxFile(runs, {
       title: "Validation review (aggregate only)",
-      testLabel: review.source.reference
+      testLabel: review.source.reference,
+      packageIdentity: review.source.reference,
+      definitionFingerprint: review.source.fingerprint,
+      toolVersion: review.tool.version,
+      selectedScope: runs.map(run => run.scope).filter((value): value is string => !!value),
+      sourceLabels: review.provenance.definitions.map(definition => definition.source),
+      evidenceMode: "aggregate-only"
     }, destination, { signal });
     signal.throwIfAborted();
     const info = await stat(destination);

@@ -2,8 +2,13 @@ import { strToU8, zipSync } from "fflate";
 import { orderedChecks } from "./core/ordered-rule";
 import { aggregateResultHealth, resultHealth, resultHealthCategory, type ResultHealthBand } from "./core/result-health";
 import type { CsvContract, EvidenceValue, Predicate, SqlPredicate, ValidationIssue, ValidationResult } from "./core/model";
+import { createPackageManifest, type ValidationPackageManifest, type ValidationPackageKind } from "./core/package-manifest";
 
 export interface BadRowsRun {
+  runId?: string;
+  workId?: string;
+  scope?: string;
+  spec?: string;
   suite?: string;
   member?: string;
   target?: string;
@@ -32,6 +37,15 @@ export interface BadRowsWorkbookOptions {
   limits?: Partial<XlsxLimits>;
   /** Browser/in-memory serialization guard. Ignored by the streaming file writer. */
   syncUncompressedByteLimit?: number;
+  manifest?: ValidationPackageManifest;
+  packageKind?: ValidationPackageKind;
+  packageIdentity?: string;
+  definition?: unknown;
+  definitionFingerprint?: string;
+  toolVersion?: string;
+  selectedScope?: string | string[];
+  sourceLabels?: string[];
+  evidenceMode?: "aggregate-only" | "detail";
 }
 export type BadRowsOptions = BadRowsWorkbookOptions;
 
@@ -495,6 +509,11 @@ function workbookParts(sheets: PhysicalSheetDefinition[], title: string, timesta
 }
 
 function workbookSheets(runs: BadRowsRun[], options: BadRowsWorkbookOptions): SheetDefinition[] {
+  const manifest = options.manifest ?? createPackageManifest(options.packageIdentity ?? options.title, runs, {
+    kind: options.packageKind, identity: options.packageIdentity ?? options.title, definition: options.definition,
+    definitionFingerprint: options.definitionFingerprint, toolVersion: options.toolVersion, selectedScope: options.selectedScope,
+    sourceLabels: options.sourceLabels, evidenceMode: options.evidenceMode
+  });
   const used = new Set<string>();
   const readmeName = safeSheetName("Read Me", used);
   const sheets: SheetDefinition[] = [overviewSheet(runs, options, used)];
@@ -560,6 +579,12 @@ function workbookSheets(runs: BadRowsRun[], options: BadRowsWorkbookOptions): Sh
   }
   const readmeRows: Array<Array<EvidenceValue | undefined>> = [
     ["Workbook", options.title], ["Exported UTC", new Date().toISOString()], ["Target results", runs.length], ["Targets with bad rows", targetSheets.length], ["Retained bad rows", badRowCount], ["Retained failing groups", retainedGroupCount],
+    ["Manifest schema", manifest.schema], ["Package schema version", manifest.packageSchemaVersion], ["Tool", `${manifest.tool.name} ${manifest.tool.version}`],
+    ["Package identity", `${manifest.identity.kind}: ${manifest.identity.id}`], ["Definition fingerprint", manifest.identity.definitionFingerprint], ["Run identity", manifest.run.id],
+    ["Evaluation time", manifest.run.evaluatedAt ?? "not supplied"], ["Selected scope", JSON.stringify(manifest.selectedScope)], ["Source labels", JSON.stringify(manifest.sourceLabels)],
+    ["Targets", JSON.stringify(manifest.targets)], ["Evidence mode", manifest.evidence.mode], ["Evidence retention", JSON.stringify(manifest.evidence.retention)],
+    ["Sampled", manifest.evidence.sampled], ["Truncated", manifest.evidence.truncated], ["Evaluation complete", manifest.evidence.evaluationComplete],
+    ["Evidence complete", manifest.evidence.complete], ["Completeness notices", manifest.completenessNotices.join(" ") || "None"],
     ["Package layout", "Overview summarizes every test and target. Rules explains configured checks. Each Bad sheet consolidates retained failing rows for one target across all test files. Aggregate Findings contains findings without a primary row."],
     ["Aggregate-only findings", aggregateCount], ["Rules matrix", "PASS and FAIL require an explicit retained rule or group outcome. SAMPLED is incomplete. NOT RUN means execution did not occur. UNKNOWN means the available result cannot prove this rule's outcome."],
     ["Matrix meaning", "FALSE (red) means this check failed the retained row. Blank means not failed in retained evidence, not applicable, or not provably evaluated for that row. Identity unavailable is shown explicitly when retained evidence has no source row."],

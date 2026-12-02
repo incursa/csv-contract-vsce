@@ -30,9 +30,10 @@ export function prepareWorkbookExport(
     ...(runs[index].table ? { table: runs[index].table } : {}),
     ...(mode === "detail" && runs[index].source ? { source: runs[index].source } : {})
   }));
-  if (mode === "detail" || !options.checkCatalog) return { runs: safeRuns, options };
+  const manifestOptions = { ...options, evidenceMode: mode };
+  if (mode === "detail" || !options.checkCatalog) return { runs: safeRuns, options: manifestOptions };
   const originalCatalog = options.checkCatalog;
-  return { runs: safeRuns, options: { ...options,
+  return { runs: safeRuns, options: { ...manifestOptions,
     checkCatalog: (run, index) => originalCatalog(run, index).map(check => ({ ...check, description: genericDescription(check) }))
   } };
 }

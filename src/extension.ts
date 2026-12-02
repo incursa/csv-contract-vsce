@@ -54,6 +54,11 @@ import { isValidationContractPath, isValidationDefinitionPath, isValidationSuite
 const viewType = "csv-contract-vsce.contractEditor";
 
 interface TargetRun {
+  runId?: string;
+  workId?: string;
+  evaluatedAt?: string;
+  scope?: string;
+  spec?: string;
   target: string;
   result?: ValidationResult;
   status?: string;
@@ -769,23 +774,29 @@ class ContractEditorProvider implements vscode.CustomTextEditorProvider {
         const exportRuns = isExcel || isReview ? latestRuns : filterResultRuns(latestRuns, String(message.filter ?? ""), message.selectedIssues);
         const exportContext = { filter: message.filter ?? "", selectedIssues: message.selectedIssues ?? [], stale, runNotice, totals: "original target scope; exported details may be selected or filtered" };
         const source = vscode.workspace.asRelativePath(document.uri, false);
+        const toolVersion = String(vscode.extensions.getExtension("incursa.csv-contract-vsce")?.packageJSON.version ?? "unknown");
+        const packageRuns = exportRuns.map(run => ({ ...run, workId: run.workId ?? `${source}::${run.target}`, evaluatedAt: run.evaluatedAt ?? run.result?.evaluatedAt,
+          scope: run.scope ?? (stale ? "stale-definition" : run.result?.preview?.scope === "sample" ? "sample" : "complete"), spec: run.spec ?? source }));
+        const selectedScope = isExcel || isReview ? "all" : JSON.stringify({ filter: message.filter ?? "", selectedIssues: [...(message.selectedIssues ?? [])].sort() });
+        const manifestOptions = { kind: "contract" as const, identity: source, definition: read(), toolVersion, selectedScope, sourceLabels: [source], evidenceMode: "detail" as const };
         const completeDefinition = !stale && resultsSource !== "imported" && hasCompleteReviewDefinition(read());
         const review = isReview ? createValidationReviewPackage({
           source,
-          toolVersion: String(vscode.extensions.getExtension("incursa.csv-contract-vsce")?.packageJSON.version ?? "unknown"),
+          toolVersion,
           definitions: completeDefinition ? [{ source, text: reviewDefinitionText(read()) }] : [],
           ...(completeDefinition ? { definitionBindings: Object.fromEntries(exportRuns.map(run => [`${source}::${run.target}`, [source]])) } : {}),
           provenance: { definitionState: stale ? "changed-since-run" : resultsSource === "imported" ? "imported-results" : completeDefinition ? "current-at-export" : "dependency-snapshots-unavailable" },
-          runs: exportRuns.map(run => ({ ...run, workId: `${source}::${run.target}`, evaluatedAt: run.result?.evaluatedAt,
-            scope: stale ? "stale-definition" : run.result?.preview?.scope === "sample" ? "sample" : "complete" }))
+          runs: exportRuns.map(run => ({ ...run, workId: run.workId ?? `${source}::${run.target}`, evaluatedAt: run.evaluatedAt ?? run.result?.evaluatedAt,
+            scope: run.scope ?? (stale ? "stale-definition" : run.result?.preview?.scope === "sample" ? "sample" : "complete") }))
         }) : undefined;
         const content = review ? format.label === "HTML review report" ? renderValidationReportHtml(review) : JSON.stringify(review, null, 2) + "\n"
           : format.label === "JSON"
-          ? JSON.stringify({ ...JSON.parse(validationRunExportJson(vscode.workspace.asRelativePath(document.uri, false), exportRuns)), exportScope: exportContext }, null, 2)
-          : format.label === "CSV" ? issueRunsToCsv(exportRuns, exportContext)
+          ? JSON.stringify({ ...JSON.parse(validationRunExportJson(source, packageRuns, manifestOptions)), exportScope: exportContext }, null, 2)
+          : format.label === "CSV" ? issueRunsToCsv(packageRuns, exportContext, manifestOptions)
           : undefined;
-        if (isExcel) await exportValidationWorkbook(outputUri, exportRuns, {
-          title: `${contractFilename} validation results`, testLabel: contractFilename, checkCatalog: () => contractCheckCatalog(read())
+        if (isExcel) await exportValidationWorkbook(outputUri, packageRuns, {
+          title: `${contractFilename} validation results`, testLabel: contractFilename, checkCatalog: () => contractCheckCatalog(read()),
+          packageKind: "contract", packageIdentity: source, definition: read(), toolVersion, selectedScope, sourceLabels: [source]
         }, format.excelMode!);
         else await vscode.workspace.fs.writeFile(outputUri, new TextEncoder().encode(content!));
         const totalIssueCount = latestRuns.reduce((total, run) => total + (run.result?.issueCount ?? 0), 0);
@@ -817,7 +828,9 @@ class ContractEditorProvider implements vscode.CustomTextEditorProvider {
         if (declared !== expected) {
           throw new Error(`These results belong to ${imported.contract}, not ${expected}. Use Open Saved Review Package to inspect a relocated package without attaching it to this contract.`);
         }
-        latestRuns = imported.runs.map(run => ({ target: run.target, result: run.result, status: run.status, error: run.error }));
+        latestRuns = imported.runs.map(run => ({ runId: run.runId, workId: run.workId, evaluatedAt: run.evaluatedAt, scope: run.scope,
+          spec: "spec" in run ? run.spec : undefined,
+          target: run.target, result: run.result, status: run.status, error: run.error }));
         resultsSource = "imported";
         importedResultsName = selected[0].path.split("/").at(-1) ?? "results.json";
         stale = false;

@@ -6,6 +6,7 @@ import { renderResults } from "../src/results-view";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import Papa from "papaparse";
 
 const runs = [{
   target: "exports/customers.csv",
@@ -69,6 +70,44 @@ test("JSON export preserves complete run results and reports detail completeness
   assert.equal(imported.contract, "contracts/customers.csvtest.yaml");
   assert.deepEqual(imported.runs, runs);
   assert.match(imported.exportedAt!, /^\d{4}-\d{2}-\d{2}T/);
+});
+
+test("extended CSV keeps legacy run values aligned before manifest provenance", () => {
+  const csv = issueRunsToCsv([{ ...runs[0], runId: "run-1", workId: "work-1", evaluatedAt: "2026-12-02T12:00:00.000Z", scope: "complete", status: "FAIL" }],
+    { filter: "warning", selectedIssues: [1] }, { identity: "contracts/customers.csvtest.yaml", definition: { version: 1 }, toolVersion: "0.28.0", selectedScope: "selected-issue" });
+  const parsed = Papa.parse<string[]>(csv, { skipEmptyLines: true });
+  assert.deepEqual(parsed.errors, []);
+  const [headers, ...rows] = parsed.data;
+  assert.ok(rows.length > 0);
+  for (const row of rows) assert.equal(row.length, headers.length, `row width ${row.length} must match header width ${headers.length}`);
+  const value = (row: string[], header: string) => row[headers.indexOf(header)];
+  assert.equal(value(rows[0], "RunId"), "run-1");
+  assert.equal(value(rows[0], "WorkId"), "work-1");
+  assert.equal(value(rows[0], "EvaluatedAt"), "2026-12-02T12:00:00.000Z");
+  assert.equal(value(rows[0], "EvaluationScope"), "complete");
+  assert.equal(value(rows[0], "Status"), "FAIL");
+  assert.equal(value(rows[0], "TotalIssues"), "2");
+  assert.equal(value(rows[0], "RetainedIssues"), "2");
+  assert.equal(value(rows[0], "DetailsLimited"), "false");
+  assert.equal(value(rows[0], "ManifestSchema"), "incursa.validation-package-manifest/v1");
+  assert.equal(value(rows[0], "ToolVersion"), "0.28.0");
+  assert.equal(value(rows[0], "PackageIdentity"), "contracts/customers.csvtest.yaml");
+  assert.match(value(rows[0], "DefinitionFingerprint"), /^sha256-[0-9a-f]{64}$/);
+});
+
+test("results import upgrades legacy manifest-free JSON and rejects invalid supplied provenance", () => {
+  const legacy = createValidationRunExport("contracts/customers.csvtest.yaml", runs) as unknown as Record<string, unknown>;
+  delete legacy.manifest;
+  const upgraded = parseValidationRunExport(JSON.stringify(legacy));
+  assert.equal(upgraded.manifest.schema, "incursa.validation-package-manifest/v1");
+  assert.equal(upgraded.manifest.tool.version, "unknown");
+
+  const invalid = createValidationRunExport("contracts/customers.csvtest.yaml", runs);
+  invalid.manifest.evidence.complete = false;
+  assert.throws(() => parseValidationRunExport(JSON.stringify(invalid)), /completeness is inconsistent/);
+  const mismatched = createValidationRunExport("contracts/customers.csvtest.yaml", runs);
+  mismatched.manifest.targets[0].id = "other.csv";
+  assert.throws(() => parseValidationRunExport(JSON.stringify(mismatched)), /does not match its completed-run payload/);
 });
 
 test("results import rejects unrelated JSON and malformed finding details", () => {
