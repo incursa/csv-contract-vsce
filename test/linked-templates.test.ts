@@ -58,11 +58,13 @@ test("linked templates resolve the same deterministic contract through CLI and W
     read: async location => memory.get(location) ?? Promise.reject(new Error(`missing ${location}`)),
     readBytes: async location => new TextEncoder().encode(memory.get(location) ?? await Promise.reject(new Error(`missing ${location}`))),
     resolve: (containing, ref) => join(containing.slice(0, containing.lastIndexOf("\\") + 1) || root, ref),
-    canonical: async location => location.toLocaleLowerCase()
+    canonical: async location => process.platform === "win32" ? location.toLocaleLowerCase() : location
   };
   const workbench = await resolveContractLinkedTemplates(parseContract(memory.get(source)!), source, io);
   assert.deepEqual(workbench.contract, loaded.members[0].contract);
   assert.deepEqual(workbench.provenance, loaded.members[0].linkedTemplateProvenance);
+  assert.equal(workbench.provenance[0].source,
+    process.platform === "win32" ? join(root, use.ref).toLocaleLowerCase() : join(root, use.ref));
 });
 
 test("linked-template fingerprints cover exact BOM-bearing bytes and reject invalid UTF-8 in every loader", async () => {
