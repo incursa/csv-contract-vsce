@@ -185,6 +185,15 @@ function addCountExpectations(rules: GeneratedRule[], prefix: string, name: stri
 }
 
 export function generateSqlServerValidation(contract: CsvContract, options: SqlGenerationOptions = {}): SqlGenerationResult {
+  const unresolvedDependency = (current: CsvContract, key: "linkedTemplates" | "rulePacks", seen = new Set<CsvContract>()): boolean => {
+    if (seen.has(current)) return false;
+    seen.add(current);
+    if (current[key]?.length) return true;
+    return (current.groupTests ?? []).some(group => group.contract && unresolvedDependency(group.contract, key, seen) ||
+      group.resolvedContract && unresolvedDependency(group.resolvedContract, key, seen));
+  };
+  if (unresolvedDependency(contract, "linkedTemplates")) throw new Error("Contract linked templates must be resolved before SQL generation.");
+  if (unresolvedDependency(contract, "rulePacks")) throw new Error("Contract rule packs must be resolved before SQL generation.");
   contract = resolveEvaluation(contract, options.evaluatedAt ?? new Date().toISOString());
   if (!contract.sqlServer) throw new Error("The contract must declare sqlServer before SQL can be generated.");
   const logicalTarget = options.target ?? resolveSqlServerTargets(contract, false)[0];

@@ -6,6 +6,7 @@ import type { LoadedSuite } from "../src/core/suite";
 import { runSuite, yamlDocument } from "../src/core/suite";
 import { errorDetails } from "../src/core/error-details";
 import { suiteErrorsCsv, updateSuiteConnection, updateSuiteEnvironmentPolicy, updateSuiteTargetOverride } from "../src/suite-actions";
+import Papa from "papaparse";
 
 const suite: LoadedSuite = { id: "hcm", source: "file:///suite.csvsuite.yaml", isSuite: true, members: [
   { id: "employees", source: "file:///employees.yaml", contract: { version: 1, schema: { columns: { EmployeeId: { presence: "required", constraints: { notNull: true } } } }, sqlServer: { connection: "local", schema: "staging", table: "Employees" } } },
@@ -32,6 +33,28 @@ test("suite Workbench shows independent members, filters, and sends actions only
   document.querySelector<HTMLButtonElement>('[data-action="run"]')!.click();
   document.querySelector<HTMLButtonElement>('[data-action="member"][data-index="1"]')!.click();
   assert.deepEqual(JSON.parse(JSON.stringify(messages)), [{ type: "run" }, { type: "member", index: 1 }]);
+  dom.window.close();
+});
+
+test("suite Workbench exposes verified linked-template provenance", () => {
+  const linked = structuredClone(suite);
+  linked.members[0].linkedTemplateProvenance = [{
+    bindingId: "employee-policy",
+    source: "file:///templates/employee.template.yaml",
+    template: "employee-policy",
+    version: "2.1.0",
+    sha256: "a".repeat(64),
+    parameters: { column: "EmployeeId" }
+  }];
+  const dom = new JSDOM(renderSuiteWorkbench({ suite: linked }, "test"), {
+    runScripts: "dangerously",
+    beforeParse(window) { Object.assign(window, { acquireVsCodeApi: () => ({ postMessage: () => {}, getState: () => undefined, setState: () => {} }) }); }
+  });
+  const text = dom.window.document.querySelector('[data-member="employees"]')!.textContent!;
+  assert.match(text, /Linked templates/);
+  assert.match(text, /employee-policy@2\.1\.0/);
+  assert.match(text, new RegExp("a{64}"));
+  assert.match(text, /templates\/employee\.template\.yaml/);
   dom.window.close();
 });
 
@@ -143,6 +166,31 @@ test("ODBC objects retain diagnostics through execution, rendering and CSV expor
   const circular: Record<string, unknown> = { message: "Pwd=secret; failed" }; circular.cause = circular;
   assert.doesNotMatch(errorDetails(circular), /secret/);
   assert.match(errorDetails(circular), /Circular/);
+});
+
+test("suite CSV aligns empty-result run metadata and scoped manifest columns", () => {
+  const csv = suiteErrorsCsv([{
+    suite: "hcm", member: "employees", spec: "file:///employees.yaml", table: "staging.Employees", status: "PASS",
+    runId: "run-1", workId: "work-1", evaluatedAt: "2026-12-02T12:00:00.000Z", scope: "complete",
+    result: { valid: true, rowCount: 2, columnCount: 1, testCount: 1, issueCount: 0, errorCount: 0, warningCount: 0, truncated: false, issues: [] }
+  }], { members: ["employees"] }, { identity: "hcm", definition: { suiteVersion: 1, id: "hcm" }, toolVersion: "0.28.0", selectedScope: ["employees"] });
+  const parsed = Papa.parse<string[]>(csv, { skipEmptyLines: true });
+  assert.deepEqual(parsed.errors, []);
+  assert.equal(parsed.data.length, 2);
+  const [headers, row] = parsed.data;
+  assert.equal(row.length, headers.length);
+  const value = (header: string) => row[headers.indexOf(header)];
+  assert.equal(value("Severity"), "summary");
+  assert.equal(value("RunId"), "run-1");
+  assert.equal(value("WorkId"), "work-1");
+  assert.equal(value("EvaluationScope"), "complete");
+  assert.equal(value("TotalIssues"), "0");
+  assert.equal(value("RetainedIssues"), "0");
+  assert.equal(value("ManifestSchema"), "incursa.validation-package-manifest/v1");
+  assert.equal(value("PackageKind"), "suite");
+  assert.equal(value("PackageIdentity"), "hcm");
+  assert.equal(value("SelectedScope"), '["employees"]');
+  assert.match(value("Targets"), /employees\/staging\.Employees/);
 });
 
 test("connection edits replace alternatives only at selected scope and preserve rules and comments", () => {

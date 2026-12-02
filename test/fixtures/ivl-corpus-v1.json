@@ -1,0 +1,72 @@
+{
+  "schemaVersion": 1,
+  "corpusId": "ivl-val-c10-minimal-v1",
+  "cases": [
+    {
+      "id": "required-empty",
+      "runtimes": ["tabular-dotnet", "legacy-dotnet", "typescript-node", "typescript-browser"],
+      "rule": { "id": "amount-required", "kind": "required", "column": "amount" },
+      "rows": [{ "id": "A", "amount": "" }],
+      "coverage": "complete",
+      "processingCompleted": true,
+      "rejectedRows": 0,
+      "requiresVerifiedOrder": false,
+      "expected": { "outcome": "Failed", "coverage": "Complete", "ruleOutcome": "Failed", "failedCount": 1, "findingCodes": ["required"] }
+    },
+    {
+      "id": "raw-decimal-malformed",
+      "runtimes": ["tabular-dotnet", "legacy-dotnet", "typescript-node"],
+      "rule": { "id": "amount-decimal", "kind": "decimal-text", "column": "amount" },
+      "rows": [{ "id": "A", "amount": "12x" }],
+      "coverage": "complete",
+      "processingCompleted": true,
+      "rejectedRows": 0,
+      "requiresVerifiedOrder": false,
+      "expected": { "outcome": "Failed", "coverage": "Complete", "ruleOutcome": "Failed", "failedCount": 1, "findingCodes": ["invalid-decimal"] }
+    },
+    {
+      "id": "unique-duplicate",
+      "runtimes": ["tabular-dotnet", "legacy-dotnet", "typescript-node"],
+      "rule": { "id": "id-unique", "kind": "unique", "column": "id" },
+      "rows": [{ "id": "A", "amount": "1" }, { "id": "A", "amount": "2" }],
+      "coverage": "complete",
+      "processingCompleted": true,
+      "rejectedRows": 0,
+      "requiresVerifiedOrder": false,
+      "expected": { "outcome": "Failed", "coverage": "Complete", "ruleOutcome": "Failed", "failedCount": 1, "findingCodes": ["duplicate"] }
+    },
+    {
+      "id": "partial-input-cannot-pass",
+      "runtimes": ["tabular-dotnet", "legacy-dotnet", "typescript-node", "typescript-browser"],
+      "rule": { "id": "amount-required", "kind": "required", "column": "amount" },
+      "rows": [{ "id": "A", "amount": "1" }],
+      "coverage": "partial",
+      "processingCompleted": false,
+      "rejectedRows": 0,
+      "requiresVerifiedOrder": false,
+      "expected": { "outcome": "Unknown", "coverage": "Partial", "ruleOutcome": "Unknown", "failedCount": 0, "findingCodes": [] }
+    },
+    {
+      "id": "verified-order-pass",
+      "runtimes": ["tabular-dotnet"],
+      "rule": { "id": "id-ordered", "kind": "ordered-ascending", "column": "id" },
+      "rows": [{ "id": "A", "amount": "1" }, { "id": "B", "amount": "2" }],
+      "coverage": "complete",
+      "processingCompleted": true,
+      "rejectedRows": 0,
+      "requiresVerifiedOrder": true,
+      "expected": { "outcome": "Passed", "coverage": "Complete", "ruleOutcome": "Passed", "failedCount": 0, "findingCodes": [] }
+    },
+    {
+      "id": "completed-group-boundary",
+      "runtimes": ["tabular-dotnet"],
+      "rule": { "id": "id-group", "kind": "group-count-between", "column": "id", "minimum": 1, "maximum": 2 },
+      "rows": [{ "id": "A", "amount": "1" }, { "id": "A", "amount": "2" }, { "id": "A", "amount": "3" }, { "id": "B", "amount": "4" }],
+      "coverage": "complete",
+      "processingCompleted": true,
+      "rejectedRows": 0,
+      "requiresVerifiedOrder": true,
+      "expected": { "outcome": "Failed", "coverage": "Complete", "ruleOutcome": "Failed", "failedCount": 1, "findingCodes": ["group-count-out-of-range"] }
+    }
+  ]
+}

@@ -254,7 +254,8 @@ async function generateSql(args: ParsedArgs): Promise<void> {
     generated.warnings.forEach((warning) => console.error("WARNING: " + warning));
     return;
   }
-  const contract = parseContract(await readFile(spec, "utf8"));
+  const contract = suite.members[0].contract;
+  if (!contract) throw new Error(suite.members[0].error ?? "The contract could not be resolved for SQL generation.");
   if (contract.groupTests?.length || contract.orderedRules?.length) throw new Error("Standalone SQL generation cannot include grouped or ordered rules. Run dbtest to execute the complete contract.");
   const targets = resolveSqlServerTargets(contract, false);
   const target = args.table
@@ -428,6 +429,9 @@ async function exportSavedRun(args: ParsedArgs): Promise<number> {
   }));
   const redacted = redactIssueExportRuns(exportedRuns, args.includeDetails ? { mode: "detail" } : { mode: "aggregate-only" });
   const runs: BadRowsRun[] = redacted.runs.map(run => ({
+    runId: run.runId,
+    workId: run.workId,
+    scope: run.scope,
     target: run.target,
     status: run.status,
     evaluatedAt: run.evaluatedAt,
@@ -436,7 +440,13 @@ async function exportSavedRun(args: ParsedArgs): Promise<number> {
   }));
   const written = await writeBadRowsXlsxFile(runs, {
     title: `Validation review: ${review.source.reference}`,
-    testLabel: review.source.reference
+    testLabel: review.source.reference,
+    packageIdentity: review.source.reference,
+    definitionFingerprint: review.source.fingerprint,
+    toolVersion: review.tool.version,
+    selectedScope: runs.map(run => run.scope).filter((value): value is string => !!value),
+    sourceLabels: review.provenance.definitions.map(definition => definition.source),
+    evidenceMode: args.includeDetails ? "detail" : "aggregate-only"
   }, destination, { overwrite: args.force });
   const detail = args.includeDetails ? "retained redacted detail included" : "aggregate-only evidence";
   console.log(`Created ${written.path} (${written.sheets} sheets, ${written.rows.toLocaleString()} workbook rows, ${formatBytes(written.bytes)}; ${detail}).`);
@@ -461,7 +471,8 @@ async function explainDefinition(args: ParsedArgs): Promise<number> {
   const explanation = {
     suite: suite.id,
     source: suite.source,
-    members: suite.members.map((member) => ({ id: member.id, source: member.source, error: member.error, rulePacks: member.rulePackProvenance ?? [] })),
+    members: suite.members.map((member) => ({ id: member.id, source: member.source, error: member.error,
+      linkedTemplates: member.linkedTemplateProvenance ?? [], rulePacks: member.rulePackProvenance ?? [] })),
     targetPolicy: suite.targetPolicy,
     targetPolicyDiagnostics: suite.targetPolicyDiagnostics ?? []
   };
@@ -470,6 +481,7 @@ async function explainDefinition(args: ParsedArgs): Promise<number> {
     console.log(`${suite.isSuite ? "Suite" : "Definition"} ${suite.id}`);
     for (const member of explanation.members) {
       console.log(`  ${member.error ? "ERROR" : "OK"} ${member.id}: ${member.source}`);
+      for (const template of member.linkedTemplates) console.log(`    template ${template.template}@${template.version} ${template.sha256} (${template.source}; binding ${template.bindingId})`);
       for (const pack of member.rulePacks) console.log(`    ${pack.packId}/${pack.definitionId} ${pack.sha256} (${pack.source})`);
       if (member.error) console.log(`    ${member.error}`);
     }

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import sql from "mssql";
+import { Connection as TediousConnection } from "tedious";
 import { withSqlSession } from "../src/node/sql-lifecycle";
 import { SqlServerValidationSession, queryWithCancellation } from "../src/node/sql-server-validator";
 import { runSuite } from "../src/core/suite";
@@ -97,6 +98,194 @@ test("a failed connection attempt is closed without contacting a database", asyn
     await assert.rejects(withSqlSession(() => new SqlServerValidationSession(() => "Server=synthetic;Database=synthetic;"),
       session => session.captureSchema({ connection: "mock", schema: "dbo", table: "T" })), /synthetic login failure/);
     assert.equal(closes, 1);
+  } finally {
+    if (connect) Object.defineProperty(prototype, "connect", connect); else Reflect.deleteProperty(prototype, "connect");
+    if (close) Object.defineProperty(prototype, "close", close); else Reflect.deleteProperty(prototype, "close");
+  }
+});
+
+test("a pre-canceled profile acquisition creates no pool", async () => {
+  const prototype = sql.ConnectionPool.prototype;
+  const connect = Object.getOwnPropertyDescriptor(prototype, "connect");
+  const close = Object.getOwnPropertyDescriptor(prototype, "close");
+  let connects = 0, closes = 0;
+  Object.defineProperty(prototype, "connect", { configurable: true, value: async () => { connects++; } });
+  Object.defineProperty(prototype, "close", { configurable: true, value: async () => { closes++; } });
+  try {
+    const controller = new AbortController();
+    controller.abort(new Error("synthetic pre-connect cancellation"));
+    const session = new SqlServerValidationSession(() => "Server=synthetic;Database=synthetic;");
+    await assert.rejects(session.captureSchema({ connection: "mock", schema: "dbo", table: "T" }, controller.signal), /synthetic pre-connect cancellation/);
+    assert.equal(connects, 0);
+    assert.equal(closes, 0);
+    assert.equal((session as unknown as { pools: Map<string, unknown> }).pools.size, 0);
+    assert.equal((session as unknown as { pendingPools: Map<string, unknown> }).pendingPools.size, 0);
+    await session.dispose();
+  } finally {
+    if (connect) Object.defineProperty(prototype, "connect", connect); else Reflect.deleteProperty(prototype, "connect");
+    if (close) Object.defineProperty(prototype, "close", close); else Reflect.deleteProperty(prototype, "close");
+  }
+});
+
+test("cancellation before connect stops pending profile resolution without creating a pool", async () => {
+  const prototype = sql.ConnectionPool.prototype;
+  const connect = Object.getOwnPropertyDescriptor(prototype, "connect");
+  const close = Object.getOwnPropertyDescriptor(prototype, "close");
+  let resolutionStarted!: () => void;
+  const started = new Promise<void>(resolve => { resolutionStarted = resolve; });
+  let connects = 0, closes = 0;
+  Object.defineProperty(prototype, "connect", { configurable: true, value: async () => { connects++; } });
+  Object.defineProperty(prototype, "close", { configurable: true, value: async () => { closes++; } });
+  try {
+    const controller = new AbortController();
+    const session = new SqlServerValidationSession(() => {
+      resolutionStarted();
+      return new Promise<string>(() => {});
+    });
+    const acquisition = session.captureSchema({ connection: "mock", schema: "dbo", table: "T" }, controller.signal);
+    await started;
+    controller.abort(new Error("synthetic pre-connect resolution cancellation"));
+    await assert.rejects(acquisition, /synthetic pre-connect resolution cancellation/);
+    assert.equal(connects, 0);
+    assert.equal(closes, 0);
+    assert.equal((session as unknown as { pools: Map<string, unknown> }).pools.size, 0);
+    assert.equal((session as unknown as { pendingPools: Map<string, unknown> }).pendingPools.size, 0);
+    await session.dispose();
+  } finally {
+    if (connect) Object.defineProperty(prototype, "connect", connect); else Reflect.deleteProperty(prototype, "connect");
+    if (close) Object.defineProperty(prototype, "close", close); else Reflect.deleteProperty(prototype, "close");
+  }
+});
+
+test("canceling an in-flight profile acquisition closes and removes the pending pool", async () => {
+  const prototype = sql.ConnectionPool.prototype;
+  const connect = Object.getOwnPropertyDescriptor(prototype, "connect");
+  const close = Object.getOwnPropertyDescriptor(prototype, "close");
+  let started!: () => void;
+  const connectStarted = new Promise<void>(resolve => { started = resolve; });
+  let closes = 0, probeCloses = 0;
+  Object.defineProperty(prototype, "connect", { configurable: true, value: function (this: sql.ConnectionPool) {
+    started();
+    const config = (this as unknown as { config: { beforeConnect?: (connection: unknown) => void } }).config;
+    return new Promise((_resolve, reject) => {
+      config.beforeConnect?.({ close() { probeCloses++; reject(new Error("synthetic probe closed")); }, once() {} });
+    });
+  } });
+  Object.defineProperty(prototype, "close", { configurable: true, value: async () => { closes++; } });
+  try {
+    const controller = new AbortController();
+    const session = new SqlServerValidationSession(() => "Server=synthetic;Database=synthetic;");
+    const acquisition = session.captureSchema({ connection: "mock", schema: "dbo", table: "T" }, controller.signal);
+    await connectStarted;
+    controller.abort(new Error("synthetic acquisition cancellation"));
+    await assert.rejects(acquisition, /synthetic acquisition cancellation/);
+    assert.equal(probeCloses, 1);
+    assert.equal(closes, 1);
+    assert.equal((session as unknown as { pools: Map<string, unknown> }).pools.size, 0);
+    assert.equal((session as unknown as { pendingPools: Map<string, unknown> }).pendingPools.size, 0);
+    await session.dispose();
+    assert.equal(closes, 1);
+  } finally {
+    if (connect) Object.defineProperty(prototype, "connect", connect); else Reflect.deleteProperty(prototype, "connect");
+    if (close) Object.defineProperty(prototype, "close", close); else Reflect.deleteProperty(prototype, "close");
+  }
+});
+
+test("real node-mssql state leaves connecting before canceled profile cleanup", async () => {
+  const prototype = TediousConnection.prototype;
+  const connect = Object.getOwnPropertyDescriptor(prototype, "connect");
+  const close = Object.getOwnPropertyDescriptor(prototype, "close");
+  let started!: () => void;
+  const connectStarted = new Promise<void>(resolve => { started = resolve; });
+  let probeCloses = 0;
+  Object.defineProperty(prototype, "connect", { configurable: true, value: function () { started(); } });
+  Object.defineProperty(prototype, "close", { configurable: true, value: function (this: TediousConnection) {
+    probeCloses++;
+    setImmediate(() => { this.emit("end"); });
+  } });
+  try {
+    const controller = new AbortController();
+    const session = new SqlServerValidationSession(() => "Server=synthetic;Database=synthetic;");
+    const acquisition = session.captureSchema({ connection: "mock", schema: "dbo", table: "T" }, controller.signal);
+    await connectStarted;
+    controller.abort(new Error("synthetic real-driver acquisition cancellation"));
+    await assert.rejects(acquisition, /synthetic real-driver acquisition cancellation/);
+    assert.equal(probeCloses, 1);
+    assert.equal((session as unknown as { pools: Map<string, unknown> }).pools.size, 0);
+    assert.equal((session as unknown as { pendingPools: Map<string, unknown> }).pendingPools.size, 0);
+    assert.equal((session as unknown as { cleanupPools: Set<unknown> }).cleanupPools.size, 0);
+    await session.dispose();
+  } finally {
+    if (connect) Object.defineProperty(prototype, "connect", connect); else Reflect.deleteProperty(prototype, "connect");
+    if (close) Object.defineProperty(prototype, "close", close); else Reflect.deleteProperty(prototype, "close");
+  }
+});
+
+test("canceling one shared acquisition waiter does not cancel another caller", async () => {
+  const prototype = sql.ConnectionPool.prototype;
+  const connect = Object.getOwnPropertyDescriptor(prototype, "connect");
+  const close = Object.getOwnPropertyDescriptor(prototype, "close");
+  let started!: () => void, finishConnect!: () => void;
+  const connectStarted = new Promise<void>(resolve => { started = resolve; });
+  const connectFinished = new Promise<void>(resolve => { finishConnect = resolve; });
+  let closes = 0;
+  Object.defineProperty(prototype, "connect", { configurable: true, value: async function () {
+    started();
+    await connectFinished;
+    return this;
+  } });
+  Object.defineProperty(prototype, "close", { configurable: true, value: async () => { closes++; } });
+  try {
+    const session = new SqlServerValidationSession(() => "Server=synthetic;Database=synthetic;");
+    const getPool = (session as unknown as { getPool(profile: string, integrated: undefined, signal: AbortSignal): Promise<unknown> }).getPool.bind(session);
+    const firstController = new AbortController();
+    const secondController = new AbortController();
+    const first = getPool("mock", undefined, firstController.signal);
+    await connectStarted;
+    const second = getPool("mock", undefined, secondController.signal);
+    secondController.abort(new Error("second caller canceled"));
+    await assert.rejects(second, /second caller canceled/);
+    assert.equal((session as unknown as { pendingPools: Map<string, { waiters: number }> }).pendingPools.values().next().value?.waiters, 1);
+    finishConnect();
+    await first;
+    assert.equal(closes, 0);
+    assert.equal((session as unknown as { pools: Map<string, unknown> }).pools.size, 1);
+    assert.equal((session as unknown as { pendingPools: Map<string, unknown> }).pendingPools.size, 0);
+    assert.equal((session as unknown as { cleanupPools: Set<unknown> }).cleanupPools.size, 0);
+    await session.dispose();
+    assert.equal(closes, 1);
+  } finally {
+    if (connect) Object.defineProperty(prototype, "connect", connect); else Reflect.deleteProperty(prototype, "connect");
+    if (close) Object.defineProperty(prototype, "close", close); else Reflect.deleteProperty(prototype, "close");
+  }
+});
+
+test("cancellation after profile connect and cleanup failure cannot cache or publish a result", async () => {
+  const prototype = sql.ConnectionPool.prototype;
+  const connect = Object.getOwnPropertyDescriptor(prototype, "connect");
+  const close = Object.getOwnPropertyDescriptor(prototype, "close");
+  const controller = new AbortController();
+  let closes = 0;
+  Object.defineProperty(prototype, "connect", { configurable: true, value: async function () {
+    controller.abort(new Error("synthetic post-connect cancellation"));
+    return this;
+  } });
+  Object.defineProperty(prototype, "close", { configurable: true, value: async () => {
+    if (++closes === 1) throw new Error("synthetic acquisition cleanup failure");
+  } });
+  try {
+    const session = new SqlServerValidationSession(() => "Server=synthetic;Database=synthetic;");
+    await assert.rejects(session.captureSchema({ connection: "mock", schema: "dbo", table: "T" }, controller.signal), error => {
+      assert(error instanceof AggregateError);
+      assert.deepEqual(error.errors.map(item => item.message), ["synthetic post-connect cancellation", "synthetic acquisition cleanup failure"]);
+      return true;
+    });
+    assert.equal((session as unknown as { pools: Map<string, unknown> }).pools.size, 0);
+    assert.equal((session as unknown as { pendingPools: Map<string, unknown> }).pendingPools.size, 0);
+    assert.equal((session as unknown as { cleanupPools: Set<unknown> }).cleanupPools.size, 1);
+    await session.dispose();
+    assert.equal(closes, 2);
+    assert.equal((session as unknown as { cleanupPools: Set<unknown> }).cleanupPools.size, 0);
   } finally {
     if (connect) Object.defineProperty(prototype, "connect", connect); else Reflect.deleteProperty(prototype, "connect");
     if (close) Object.defineProperty(prototype, "close", close); else Reflect.deleteProperty(prototype, "close");

@@ -5,9 +5,9 @@ import Ajv from "ajv/dist/2020";
 import { isAlias, parseDocument, stringify, visit } from "yaml";
 import schema from "../../schemas/validationfixtures.schema.json";
 import { parseContract, validateCsv } from "../core/contract";
-import { resolveGroupContracts } from "../core/group-contracts";
+import { resolveExecutableContract } from "../core/executable-contract";
 import type { CsvContract, ValidationResult } from "../core/model";
-import { resolveContractRulePacks, validateLocalRef, type RulePackProvenance } from "../core/rule-packs";
+import { validateLocalRef, type RulePackProvenance } from "../core/rule-packs";
 import type { SuiteIO } from "../core/suite";
 
 interface ExpectedRuleOutcome { id: string; selected?: number; passed?: number; failed?: number }
@@ -71,6 +71,11 @@ function fixtureIO(root?: string): SuiteIO {
       const actual = await realpath(resolve(location));
       if (root && !contained(root, actual)) throw new Error(`Fixture dependency escapes the configured workspace: ${location}.`);
       return readFile(actual, "utf8");
+    },
+    async readBytes(location) {
+      const actual = await realpath(resolve(location));
+      if (root && !contained(root, actual)) throw new Error(`Fixture dependency escapes the configured workspace: ${location}.`);
+      return new Uint8Array(await readFile(actual));
     },
     resolve(containing, reference) {
       validateLocalRef(reference);
@@ -166,15 +171,15 @@ export async function runValidationFixtures(source: string, workspaceRoot?: stri
     contractDefinitionSource = contractPath;
   }
   const io = fixtureIO(root);
-  const packs = await resolveContractRulePacks(contract, contractDefinitionSource, io);
-  contract = await resolveGroupContracts(packs.contract, contractDefinitionSource, io);
+  const executable = await resolveExecutableContract(contract, contractDefinitionSource, io);
+  contract = executable.contract;
   const cases = fixtures.cases.map(item => evaluateCase(item, contract));
   return {
     id: fixtures.id,
     source: canonical(fixtureSource),
     contractSource,
     contractSha256,
-    rulePackProvenance: packs.provenance,
+    rulePackProvenance: executable.rulePackProvenance,
     total: cases.length,
     passed: cases.filter(item => item.passed).length,
     failed: cases.filter(item => !item.passed).length,

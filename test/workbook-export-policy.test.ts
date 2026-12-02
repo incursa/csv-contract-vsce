@@ -34,6 +34,7 @@ test("aggregate-only workbook policy removes literals from evidence and contract
   const input = [{ target: "people.csv", status: "FAIL", result }];
   const options = { title: "Protected validation", checkCatalog: () => contractCheckCatalog(contract) };
   const aggregate = prepareWorkbookExport(input, options, "aggregate-only");
+  assert.equal(aggregate.options.evidenceMode, "aggregate-only");
   const aggregateText = workbookText(badRowsXlsx(aggregate.runs, aggregate.options));
   for (const literal of ["Ada Lovelace", "9876.54", "SECRET-GOLD", "^VIP-[0-9]+$", "Internal Only", "VIP-123"]) {
     assert.doesNotMatch(aggregateText, new RegExp(literal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")), `aggregate workbook leaked ${literal}`);
@@ -43,6 +44,7 @@ test("aggregate-only workbook policy removes literals from evidence and contract
   assert.match(aggregateText, /Review the definition for protected or literal criteria/);
 
   const detailed = prepareWorkbookExport(input, options, "detail");
+  assert.equal(detailed.options.evidenceMode, "detail");
   const detailedText = workbookText(badRowsXlsx(detailed.runs, detailed.options));
   for (const literal of ["Ada Lovelace", "9876.54", "SECRET-GOLD", "^VIP-[0-9]+$", "Internal Only", "VIP-123"]) {
     assert.match(detailedText, new RegExp(literal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")), `detailed workbook should retain ${literal}`);

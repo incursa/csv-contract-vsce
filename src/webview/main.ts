@@ -8,6 +8,7 @@ import { predicateDescription } from "../core/predicate";
 import { renderPredicate, readPredicate, editPredicateTree } from "./rule-editor";
 import { insertPreset, presetCatalog, type PresetInput } from "../core/presets";
 import { resultHealthCategory, resultHealthTitle, type ResultColorMode, type ResultHealth } from "../core/result-health";
+import type { LinkedTemplateProvenance } from "../core/authoring";
 
 declare function acquireVsCodeApi(): { postMessage(message: unknown): void };
 
@@ -29,6 +30,7 @@ let contract: CsvContract | undefined;
 let contractName = "contract.csvtest.yaml";
 let targetNames: string[] = [];
 let connectionOverview: string[] = [];
+let linkedTemplateProvenance: LinkedTemplateProvenance[] = [];
 let fileTargetCount = 0;
 let configuredTargetCount = 0;
 let usingConfiguredTargets = false;
@@ -330,11 +332,13 @@ function render(): void {
           <div class="workbench-tools__group"><h3>Runs and updates</h3>
             <button class="inc-btn inc-btn--outline-secondary inc-btn--sm" data-action="review-results">Review results JSON</button>
             <button class="inc-btn inc-btn--outline-secondary inc-btn--sm" data-action="history">Run history</button>
+            ${contract.linkedTemplates?.length ? `<button class="inc-btn inc-btn--outline-secondary inc-btn--sm" data-action="update-linked-template">Preview linked-template update</button>` : ""}
             <button class="inc-btn inc-btn--outline-secondary inc-btn--sm" data-action="live">${live ? "Pause live tests" : "Enable live tests"}</button>
             <button class="inc-btn inc-btn--outline-secondary inc-btn--sm" data-action="watch-inputs">${watchInputs ? "Stop watching CSV input" : "Watch CSV input changes"}</button>
           </div>
         </div>
       </details>
+      ${linkedTemplateProvenance.length ? `<div class="configured-targets"><div class="configured-targets__heading"><div><span class="field-label">LINKED TEMPLATE PROVENANCE</span><p>Pinned local bytes verified before execution. Updates require a reviewed diff and explicit confirmation.</p></div></div><div class="configured-target-list">${linkedTemplateProvenance.map(item => `<div class="configured-target-row"><span class="target-type">TEMPLATE</span><code title="${escape(item.source)}">${escape(`${item.template}@${item.version}`)}</code><span class="target-meta">${escape(item.bindingId)} · ${escape(item.sha256.slice(0, 12))}…</span></div>`).join("")}</div></div>` : ""}
       ${running ? `<div class="workbench-run-status" role="status" aria-live="polite">
         <span class="run-spinner" aria-hidden="true"></span>
         <div><strong>Running contract tests</strong><span title="${escape(runningTarget)}">${escape(runningDetail)}</span></div>
@@ -639,6 +643,7 @@ function bind(): void {
   app.querySelector('[data-action="history"]')?.addEventListener("click", () => vscode.postMessage({ type: "history" }));
   app.querySelectorAll('[data-action="review-results"]').forEach(button => button.addEventListener("click", () => vscode.postMessage({ type: "reviewResults" })));
   app.querySelector('[data-action="insert-template"]')?.addEventListener("click", () => vscode.postMessage({ type: "insertTemplate" }));
+  app.querySelector('[data-action="update-linked-template"]')?.addEventListener("click", () => vscode.postMessage({ type: "updateLinkedTemplate" }));
   app.querySelector('[data-action="edit-connection"]')?.addEventListener("click", () => vscode.postMessage({ type: "editConnection" }));
   app.querySelector('[data-action="preflight"]')?.addEventListener("click", () => vscode.postMessage({ type: "preflight" }));
   app.querySelector('[data-action="live"]')?.addEventListener("click", () => vscode.postMessage({ type: "live" }));
@@ -830,6 +835,7 @@ window.addEventListener("message", (event) => {
     contractName = message.contractName;
     targetNames = message.targetNames ?? [];
     connectionOverview = message.connectionOverview ?? [];
+    linkedTemplateProvenance = message.linkedTemplateProvenance ?? [];
     fileTargetCount = message.fileTargetCount ?? targetNames.length;
     configuredTargetCount = message.configuredTargetCount ?? 0;
     usingConfiguredTargets = message.usingConfiguredTargets ?? false;

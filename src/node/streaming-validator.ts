@@ -23,7 +23,7 @@ import { PartitionedUniquenessStore, type DuplicateValue } from "./uniqueness-st
 import { OrderedRuleEvaluator, orderedChecks, orderedColumns, compareOrderedRows } from "../core/ordered-rule";
 import { RowSortStore } from "./row-sort-store";
 import { GroupTestRunner } from "./group-runner";
-import { resolveGroupContracts } from "../core/group-contracts";
+import { resolveExecutableContract } from "../core/executable-contract";
 import { rulePresentation } from "../core/rule-presentation";
 
 const csvDefaults: Required<CsvOptions> = {
@@ -756,7 +756,7 @@ export async function validateCsvFile(
   inputs.forEach((input) => validateContractSemantics(input.contract));
   const evaluatedAt = options.evaluatedAt ?? new Date().toISOString();
   inputs = await Promise.all(inputs.map(async input => ({ ...input, contract: resolveEvaluation(await resolveBaseline(
-    await resolveGroupContracts(input.contract, input.spec, fileSuiteIO), input.spec, fileSuiteIO), evaluatedAt) })));
+    (await resolveExecutableContract(input.contract, input.spec, fileSuiteIO)).contract, input.spec, fileSuiteIO), evaluatedAt) })));
   options.signal?.throwIfAborted();
   const resolved = {
     ...options,

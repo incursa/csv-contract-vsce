@@ -1,6 +1,7 @@
 import { isSuiteText, loadSuite } from "./core/suite";
 import type { CrossExecutor } from "./core/cross-checks";
 import { resolveBaseline } from "./core/baseline";
+import { resolveExecutableContract } from "./core/executable-contract";
 import { executeVscodeSuite, vscodeSuiteIO } from "./vscode-suites";
 import * as vscode from "vscode";
 import { parseContract, validateCsv } from "./core/contract";
@@ -301,7 +302,8 @@ export class WorkspaceExplorerProvider implements vscode.TreeDataProvider<CsvCon
             target: run.table ?? run.target ?? "Unresolved member", result: run.result, error: run.error })));
           continue;
         }
-        const contract = await resolveBaseline(parseContract(text), snapshot.uri.toString(), vscodeSuiteIO);
+        const executable = await resolveExecutableContract(parseContract(text), snapshot.uri.toString(), vscodeSuiteIO);
+        const contract = await resolveBaseline(executable.contract, snapshot.uri.toString(), vscodeSuiteIO);
         const targets = configuredTargets(snapshot.uri, contract);
         const sqlTargets = resolveSqlServerTargets(contract, false).filter(hasSqlServerConnection);
         if (targets.length === 0 && sqlTargets.length === 0) {
@@ -463,7 +465,7 @@ export class WorkspaceExplorerProvider implements vscode.TreeDataProvider<CsvCon
               parseError: suite.members.filter((m) => m.error).map((m) => m.id + ": " + m.error).join("; ") || undefined });
             continue;
           }
-          const contract = parseContract(text);
+          const contract = (await resolveExecutableContract(parseContract(text), uri.toString(), vscodeSuiteIO)).contract;
           const targets = configuredTargets(uri, contract);
           const sqlTargets = resolveSqlServerTargets(contract, false).filter(hasSqlServerConnection);
           snapshots.push({ uri, folder, relativePath, targetCount: targets.length + sqlTargets.length, targets, sqlTargets });

@@ -4,15 +4,16 @@ import { resolveEvaluation } from "./evaluation";
 import { planCrossCheck, type CrossCheck, type CrossExecutor } from "./cross-checks";
 import { isScalar, parseDocument, stringify, visit } from "yaml";
 import { parseContract } from "./contract";
-import { resolveGroupContracts } from "./group-contracts";
 import type { CsvContract, CsvTarget, SqlServerIntegratedConnection, ValidationResult } from "./model";
 import type { ResolvedSqlServerTarget } from "./sql-server-targets";
 import { generateSqlServerValidation } from "./sql-server-generator";
 import { applySuiteTargetPolicy, diagnoseSuiteTargetPolicy, resolveSuiteSqlServerTargets, type SuiteTargetEnabledSource, type SuiteTargetOverride, type SuiteTargetPolicy, type SuiteTargetPolicyDiagnostic } from "./suite-target-policy";
 import Ajv from "ajv/dist/2020";
 import contractSchema from "../../schemas/csvtest.schema.json";
-import { resolveContractRulePacks, type RulePackProvenance } from "./rule-packs";
+import type { RulePackProvenance } from "./rule-packs";
 import { contractForTarget, validateRuleTargetSelectors } from "./target-scoping";
+import type { LinkedTemplateProvenance } from "./authoring";
+import { resolveExecutableContract } from "./executable-contract";
 
 const validateContractShape = new Ajv({ strict: false, allErrors: true, validateFormats: false }).compile(contractSchema);
 
@@ -35,6 +36,8 @@ export interface ContractSuite {
 export interface SuiteTargetMatrixEntry { id: string; name?: string; target: string }
 export interface SuiteIO {
   read(location: string): Promise<string>;
+  /** Exact stored bytes. Required for integrity-pinned linked templates. */
+  readBytes?(location: string): Promise<Uint8Array>;
   resolve(containing: string, reference: string): string;
   canonical?(location: string): Promise<string>;
 }
@@ -46,6 +49,7 @@ export interface LoadedMember {
   targetOverrides?: SuiteTargetOverride[];
   targetOverrideMode?: import("./suite-target-policy").SuiteTargetOverrideMode;
   rulePackProvenance?: RulePackProvenance[];
+  linkedTemplateProvenance?: LinkedTemplateProvenance[];
   error?: string;
 }
 export interface LoadedSuite {
@@ -279,12 +283,13 @@ export async function loadSuite(source: string, io: SuiteIO, ancestors: string[]
   if (ancestors.includes(canonical)) throw new Error(`Reference cycle: ${[...ancestors, canonical].join(" -> ")}`);
   const text = await io.read(source);
   if (!isSuiteText(text)) {
-    const packs = await resolveContractRulePacks(parseContract(text), source, io);
-    const resolvedContract = await resolveGroupContracts(packs.contract, source, io);
+    const resolved = await resolveExecutableContract(parseContract(text), source, io);
+    const resolvedContract = resolved.contract;
     validateRuleTargetSelectors(resolvedContract);
     resolveSuiteSqlServerTargets(resolvedContract, undefined, [], false);
     return { id: source, source, isSuite: false, members: [{ id: source, source,
-      contract: resolvedContract, ...(packs.provenance.length ? { rulePackProvenance: packs.provenance } : {}) }] };
+      contract: resolvedContract, ...(resolved.rulePackProvenance.length ? { rulePackProvenance: resolved.rulePackProvenance } : {}),
+      ...(resolved.linkedTemplateProvenance.length ? { linkedTemplateProvenance: resolved.linkedTemplateProvenance } : {}) }] };
   }
   const suite = parseSuite(text);
   const members: LoadedMember[] = [];
@@ -293,6 +298,7 @@ export async function loadSuite(source: string, io: SuiteIO, ancestors: string[]
     try {
       let contract = member.contract;
       let rulePackProvenance: RulePackProvenance[] = [];
+      let linkedTemplateProvenance: LinkedTemplateProvenance[] = [];
       let alreadyResolved = false;
       if (member.ref) {
         const loaded = await loadSuite(location, io, [...ancestors, canonical]);
@@ -302,6 +308,7 @@ export async function loadSuite(source: string, io: SuiteIO, ancestors: string[]
         }
         contract = loaded.members[0].contract;
         rulePackProvenance = loaded.members[0].rulePackProvenance ?? [];
+        linkedTemplateProvenance = loaded.members[0].linkedTemplateProvenance ?? [];
         alreadyResolved = true;
       }
       if (!contract) throw new Error(`Member ${member.id}: contract was not loaded.`);
@@ -317,15 +324,17 @@ export async function loadSuite(source: string, io: SuiteIO, ancestors: string[]
         resolvedContract = effectiveContract(contract, suite.defaults);
         if (contract.groupTests) resolvedContract.groupTests = contract.groupTests;
       } else {
-        const packs = await resolveContractRulePacks(effectiveContract(contract, suite.defaults), location, io);
-        resolvedContract = await resolveGroupContracts(packs.contract, location, io);
-        rulePackProvenance = packs.provenance;
+        const resolved = await resolveExecutableContract(effectiveContract(contract, suite.defaults), location, io);
+        resolvedContract = resolved.contract;
+        rulePackProvenance = resolved.rulePackProvenance;
+        linkedTemplateProvenance = resolved.linkedTemplateProvenance;
       }
       // Validate target identities and override references while retaining the unmodified child definition.
       validateRuleTargetSelectors(resolvedContract);
       resolveSuiteSqlServerTargets(resolvedContract, suite.targetPolicy, member.targetOverrides, false, member.targetOverrideMode);
       members.push({ id: member.id, source: location, contract: resolvedContract, connectionOrigins,
-        ...(member.targetOverrides ? { targetOverrides: member.targetOverrides } : {}), ...(member.targetOverrideMode ? { targetOverrideMode: member.targetOverrideMode } : {}), ...(rulePackProvenance.length ? { rulePackProvenance } : {}) });
+        ...(member.targetOverrides ? { targetOverrides: member.targetOverrides } : {}), ...(member.targetOverrideMode ? { targetOverrideMode: member.targetOverrideMode } : {}), ...(rulePackProvenance.length ? { rulePackProvenance } : {}),
+        ...(linkedTemplateProvenance.length ? { linkedTemplateProvenance } : {}) });
     } catch (error) {
       members.push({ id: member.id, source: location, error: errorDetails(error) });
     }

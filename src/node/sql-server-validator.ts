@@ -33,6 +33,13 @@ interface SqlPoolHandle {
   closeFailures?: unknown[];
 }
 
+interface PendingSqlPool {
+  controller: AbortController;
+  promise: Promise<SqlPoolHandle>;
+  settled: boolean;
+  waiters: number;
+}
+
 async function closePool(handle: SqlPoolHandle): Promise<void> {
   await handle.pool.close();
   if (handle.closeFailures?.length) throw new AggregateError(handle.closeFailures, "SQL driver could not confirm connection closure.");
@@ -187,7 +194,7 @@ export class SqlServerValidationSession {
     return crossResult(plan.check, count, count ? { samples, aggregate: { failureCount: count }, totalSamples: count, limited: samples.length < count } : undefined);
   }
   private readonly pools = new Map<string, SqlPoolHandle>();
-  private readonly pendingPools = new Map<string, Promise<SqlPoolHandle>>();
+  private readonly pendingPools = new Map<string, PendingSqlPool>();
   private readonly closingPools = new Map<SqlPoolHandle, Promise<void>>();
   private readonly cleanupPools = new Set<SqlPoolHandle>();
   private closed = false;
@@ -196,7 +203,8 @@ export class SqlServerValidationSession {
 
   public async dispose(): Promise<void> {
     this.closed = true;
-    await Promise.allSettled([...this.pendingPools.values()]);
+    for (const pending of this.pendingPools.values()) pending.controller.abort(new Error("SQL session is closed."));
+    await Promise.allSettled([...this.pendingPools.values()].map(pending => pending.promise));
     const entries = [...this.pools.entries()];
     const handles = [...new Set([...entries.map(([, handle]) => handle), ...this.cleanupPools])];
     const outcomes = await Promise.allSettled(handles.map(handle => this.closeHandle(handle)));
@@ -469,69 +477,92 @@ ORDER BY s.name, o.name, c.column_id;`);
       signal?.throwIfAborted();
       return handle;
     }
+    const controller = new AbortController();
     const acquisition: Promise<SqlPoolHandle> = (async () => {
       const closeFailures: unknown[] = [];
-      let handle: SqlPoolHandle;
-      if (integrated) {
-        if (process.platform !== "win32" || process.arch !== "x64") throw new Error("Bundled Windows integrated authentication requires Windows x64. Use a connection profile on other platforms.");
-        const nativeSql = (await import("mssql/msnodesqlv8")).default;
-        const nativeDriver = (await import("msnodesqlv8")).default;
-        if (this.closed) throw new Error("SQL session is closed.");
-        const connectionString = integratedConnectionString(integrated);
-        const nativeConfig = {
-          server: integrated.server,
-          database: integrated.database,
-          driver: "msnodesqlv8",
-          connectionString,
-          requestTimeout,
-          options: {
-            trustedConnection: true,
-            encrypt: integrated.encrypt ?? true,
-            trustServerCertificate: integrated.trustServerCertificate ?? false
-          }
-        } as sql.config & { connectionString: string };
-        // mssql wraps non-Error ODBC objects with Error(object), losing diagnostics.
-        // Keep the normal pool/request lifecycle, but normalize at the open boundary.
-        class DiagnosticPool extends nativeSql.ConnectionPool {
-          _poolDestroy(connection: { close(callback: (error?: unknown) => void): void }) {
-            return new Promise<void>((resolve, reject) => {
-              connection.close(error => {
-                if (error) { const diagnostic = new Error(errorDetails(error)); closeFailures.push(diagnostic); reject(diagnostic); }
-                else resolve();
+      let handle: SqlPoolHandle | undefined;
+      try {
+        if (integrated) {
+          if (process.platform !== "win32" || process.arch !== "x64") throw new Error("Bundled Windows integrated authentication requires Windows x64. Use a connection profile on other platforms.");
+          const nativeSql = (await import("mssql/msnodesqlv8")).default;
+          const nativeDriver = (await import("msnodesqlv8")).default;
+          controller.signal.throwIfAborted();
+          if (this.closed) throw new Error("SQL session is closed.");
+          const connectionString = integratedConnectionString(integrated);
+          const nativeConfig = {
+            server: integrated.server,
+            database: integrated.database,
+            driver: "msnodesqlv8",
+            connectionString,
+            requestTimeout,
+            options: {
+              trustedConnection: true,
+              encrypt: integrated.encrypt ?? true,
+              trustServerCertificate: integrated.trustServerCertificate ?? false
+            }
+          } as sql.config & { connectionString: string };
+          // mssql wraps non-Error ODBC objects with Error(object), losing diagnostics.
+          // Keep the normal pool/request lifecycle, but normalize at the open boundary.
+          class DiagnosticPool extends nativeSql.ConnectionPool {
+            _poolDestroy(connection: { close(callback: (error?: unknown) => void): void }) {
+              return new Promise<void>((resolve, reject) => {
+                connection.close(error => {
+                  if (error) { const diagnostic = new Error(errorDetails(error)); closeFailures.push(diagnostic); reject(diagnostic); }
+                  else resolve();
+                });
               });
-            });
-          }
-          _poolCreate() {
-            return new Promise<import("msnodesqlv8/types").Connection>((resolve, reject) => {
-              nativeDriver.open({ conn_str: connectionString, conn_timeout: 15 }, (error, connection) => {
-                if (error) { reject(new Error(errorDetails(error))); return; }
-                connection.setUseUTC(true);
-                resolve(connection);
+            }
+            _poolCreate() {
+              return new Promise<import("msnodesqlv8/types").Connection>((resolve, reject) => {
+                nativeDriver.open({ conn_str: connectionString, conn_timeout: 15 }, (error, connection) => {
+                  if (error) { reject(new Error(errorDetails(error))); return; }
+                  connection.setUseUTC(true);
+                  resolve(connection);
+                });
               });
-            });
+            }
+          }
+          const pool = new DiagnosticPool(nativeConfig);
+          handle = { api: nativeSql as SqlApi, pool: pool as sql.ConnectionPool };
+        } else {
+          const connectionString = await waitForSignal(Promise.resolve(this.resolveConnectionString(profile)), controller.signal);
+          if (this.closed) throw new Error("SQL session is closed.");
+          if (!connectionString.trim()) throw new Error(`SQL Server connection profile '${profile}' is empty.`);
+          const poolConfig = { ...sql.ConnectionPool.parseConnectionString(connectionString), requestTimeout };
+          const configuredBeforeConnect = poolConfig.beforeConnect;
+          poolConfig.beforeConnect = connection => {
+            configuredBeforeConnect?.(connection);
+            const abort = (): void => { connection.close(); };
+            if (controller.signal.aborted) abort();
+            else {
+              controller.signal.addEventListener("abort", abort, { once: true });
+              connection.once("end", () => { controller.signal.removeEventListener("abort", abort); });
+            }
+          };
+          const pool = new sql.ConnectionPool(poolConfig);
+          handle = { api: sql, pool };
+        }
+        handle.closeFailures = closeFailures;
+        if (integrated) await waitForSignal(handle.pool.connect(), controller.signal);
+        else {
+          try { await handle.pool.connect(); }
+          catch (error) {
+            if (controller.signal.aborted) controller.signal.throwIfAborted();
+            throw error;
           }
         }
-        const pool = new DiagnosticPool(nativeConfig);
-        handle = { api: nativeSql as SqlApi, pool: pool as sql.ConnectionPool };
-      } else {
-        const connectionString = await this.resolveConnectionString(profile);
-        if (this.closed) throw new Error("SQL session is closed.");
-        if (!connectionString.trim()) throw new Error(`SQL Server connection profile '${profile}' is empty.`);
-        const pool = new sql.ConnectionPool({ ...sql.ConnectionPool.parseConnectionString(connectionString), requestTimeout });
-        handle = { api: sql, pool };
-      }
-      handle.closeFailures = closeFailures;
-      try {
-        await handle.pool.connect();
+        controller.signal.throwIfAborted();
         if (this.closed) throw new Error("SQL session is closed.");
         // Tarn logs destroy errors/timeouts instead of rejecting pool.destroy(). Retain them.
         const resources = (handle.pool as unknown as { pool?: { on(event: string, listener: (id: number, resource: unknown, error: unknown) => void): void } }).pool;
         resources?.on("destroyFail", (_id, _resource, error) => { closeFailures.push(error); });
+        controller.signal.throwIfAborted();
         if (this.closed) throw new Error("SQL session is closed.");
         this.pools.set(key, handle);
         return handle;
       } catch (error) {
         this.pools.delete(key);
+        if (!handle) throw error;
         try { await this.closeHandle(handle); }
         catch (cleanupError) {
           this.cleanupPools.add(handle);
@@ -540,19 +571,57 @@ ORDER BY s.name, o.name, c.column_id;`);
         throw error;
       }
     })();
-    this.pendingPools.set(key, acquisition);
+    const pendingPool: PendingSqlPool = { controller, promise: acquisition, settled: false, waiters: 0 };
+    this.pendingPools.set(key, pendingPool);
     acquisition.then(
-      () => { if (this.pendingPools.get(key) === acquisition) this.pendingPools.delete(key); },
-      () => { if (this.pendingPools.get(key) === acquisition) this.pendingPools.delete(key); }
+      () => {
+        pendingPool.settled = true;
+        if (this.pendingPools.get(key) === pendingPool) this.pendingPools.delete(key);
+      },
+      () => {
+        pendingPool.settled = true;
+        if (this.pendingPools.get(key) === pendingPool) this.pendingPools.delete(key);
+      }
     );
-    return waitForPool(acquisition, signal);
+    return waitForPool(pendingPool, signal);
   }
 }
 
 function escapeRegExp(value: string): string { return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }
 
-async function waitForPool(pending: Promise<SqlPoolHandle>, signal?: AbortSignal): Promise<SqlPoolHandle> {
-  if (!signal) return pending;
+async function waitForPool(pending: PendingSqlPool, signal?: AbortSignal): Promise<SqlPoolHandle> {
+  pending.waiters++;
+  let released = false;
+  const release = (): number => {
+    if (!released) {
+      released = true;
+      pending.waiters--;
+    }
+    return pending.waiters;
+  };
+  if (!signal) {
+    try { return await pending.promise; }
+    finally { release(); }
+  }
+  let rejectAbort!: (reason?: unknown) => void;
+  const aborted = new Promise<never>((_resolve, reject) => { rejectAbort = reject; });
+  const abort = (): void => {
+    const remaining = release();
+    if (remaining === 0 && !pending.settled) pending.controller.abort(signal.reason);
+    else rejectAbort(signal.reason);
+  };
+  if (signal.aborted) abort(); else signal.addEventListener("abort", abort, { once: true });
+  try {
+    const handle = await Promise.race([pending.promise, aborted]);
+    signal.throwIfAborted();
+    return handle;
+  } finally {
+    release();
+    signal.removeEventListener("abort", abort);
+  }
+}
+
+async function waitForSignal<T>(pending: Promise<T>, signal: AbortSignal): Promise<T> {
   signal.throwIfAborted();
   let rejectAbort!: (reason?: unknown) => void;
   const aborted = new Promise<never>((_resolve, reject) => { rejectAbort = reject; });
@@ -786,7 +855,9 @@ async function readSqlMetadata(handle: SqlPoolHandle, target: ResolvedSqlServerT
   const request = handle.pool.request()
     .input("schema", handle.api.NVarChar(128), target.schema)
     .input("table", handle.api.NVarChar(128), target.table);
-  const result = await queryWithCancellation<Record<string, unknown>>(request, `
+  let result: sql.IResult<Record<string, unknown>>;
+  try {
+    result = await queryWithCancellation<Record<string, unknown>>(request, `
 DECLARE @qualifiedName nvarchar(517) = QUOTENAME(@schema) + N'.' + QUOTENAME(@table);
 DECLARE @objectId int = OBJECT_ID(@qualifiedName);
 DECLARE @metadataAvailable bit = CONVERT(bit, CASE WHEN HAS_PERMS_BY_NAME(@qualifiedName, N'OBJECT', N'VIEW DEFINITION') = 1 THEN 1 ELSE 0 END);
@@ -824,6 +895,11 @@ BEGIN
   SELECT TOP (0) N'' AS name, CONVERT(bit, 0) AS [unique], CONVERT(bit, 0) AS disabled, N'' AS filterPredicate,
     N'' AS [column], 0 AS keyOrdinal, 0 AS indexColumnOrdinal, CONVERT(bit, 0) AS descending, CONVERT(bit, 0) AS included;
 END;`, signal);
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (isSqlSessionFailure(error)) throw error;
+    return { foreignKeys: { availability: "unavailable" }, indexes: { availability: "unavailable" } };
+  }
   const sets = result.recordsets as unknown as [Array<{ metadataAvailable?: boolean | number }>, ForeignKeyMetadataRow[], IndexMetadataRow[]];
   if (sets[0]?.[0]?.metadataAvailable !== true && Number(sets[0]?.[0]?.metadataAvailable) !== 1) {
     return { foreignKeys: { availability: "unavailable" }, indexes: { availability: "unavailable" } };
@@ -851,6 +927,23 @@ END;`, signal);
     foreignKeys: foreignKeysAvailable ? { availability: "available", items: [...foreignKeys.values()] } : { availability: "unavailable" },
     indexes: { availability: "available", items: [...indexes.values()] }
   });
+}
+
+function isSqlSessionFailure(error: unknown): boolean {
+  const pending = [error];
+  const seen = new Set<object>();
+  while (pending.length) {
+    const candidate = pending.pop();
+    if (!candidate || typeof candidate !== "object" || seen.has(candidate)) continue;
+    seen.add(candidate);
+    const detail = candidate as { name?: unknown; code?: unknown; message?: unknown; cause?: unknown; originalError?: unknown };
+    if (detail.name === "AbortError") return true;
+    const code = typeof detail.code === "string" ? detail.code.toUpperCase() : "";
+    if (["EALREADYCONNECTED", "EALREADYCONNECTING", "ECANCEL", "ECONNCLOSED", "ECONNRESET", "EINSTLOOKUP", "ELOGIN", "ENOCONN", "ENOTOPEN", "ESOCKET", "ETIMEOUT"].includes(code)) return true;
+    if (typeof detail.message === "string" && /SQL session is closed|connection (?:is )?(?:closed|not open|not connected)/i.test(detail.message)) return true;
+    pending.push(detail.cause, detail.originalError);
+  }
+  return false;
 }
 
 function sqlBit(value: boolean | number): boolean { return value === true || Number(value) === 1; }

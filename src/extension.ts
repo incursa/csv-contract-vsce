@@ -1,11 +1,17 @@
 import { LiveTests } from "./core/live-tests";
 import { DependencyWatchers } from "./vscode-dependencies";
 import type { CrossExecutor } from "./core/cross-checks";
-import { insertTemplate, parseTemplate } from "./core/authoring";
+import {
+  insertTemplate,
+  parseTemplate,
+  previewLinkedTemplateUpdate,
+  type LinkedTemplateUse
+} from "./core/authoring";
 import { manageHistory } from "./vscode-history";
 import { filterResultRuns } from "./results-view";
 import { errorDetails } from "./core/error-details";
 import { effectiveContract, parseSuite, runSuite, type SuiteRun } from "./core/suite";
+import { resolveExecutableContract } from "./core/executable-contract";
 import { editBaseline, type SqlSchemaReader } from "./vscode-baselines";
 import { preflight } from "./core/preflight";
 import { previewContract, type PreviewOptions } from "./core/preview";
@@ -43,11 +49,17 @@ import { createValidationReviewPackage, parseValidationReviewPackage, VALIDATION
 import { renderValidationReportHtml } from "./validation-report";
 import { registerReviewPackageCommands } from "./vscode-review-packages";
 import { hasCompleteReviewDefinition, reviewDefinitionText } from "./core/review-provenance";
+import { importedPackageDefinitionFingerprint, packageDefinitionProvenance } from "./core/package-manifest";
 import { isValidationContractPath, isValidationDefinitionPath, isValidationSuitePath, validationDefinitionPattern } from "./core/validation-files";
 
 const viewType = "csv-contract-vsce.contractEditor";
 
 interface TargetRun {
+  runId?: string;
+  workId?: string;
+  evaluatedAt?: string;
+  scope?: string;
+  spec?: string;
   target: string;
   result?: ValidationResult;
   status?: string;
@@ -212,7 +224,7 @@ async function generateSqlServerScript(requestedUri?: vscode.Uri): Promise<void>
   try {
     const text = new TextDecoder().decode(await vscode.workspace.fs.readFile(specUri));
     if (isSuiteText(text)) { await showSuiteSql(specUri); return; }
-    const contract = parseContract(text);
+    const contract = (await resolveExecutableContract(parseContract(text), specUri.toString(), vscodeSuiteIO)).contract;
     const sqlTargets = resolveSqlServerTargets(contract, false);
     const target = sqlTargets.length === 1 ? sqlTargets[0] : (await vscode.window.showQuickPick(
       sqlTargets.map((candidate) => ({
@@ -273,7 +285,8 @@ async function runContract(output: vscode.OutputChannel, sqlServerRunner?: Deskt
   if (!specUri) return;
   const text = new TextDecoder().decode(await vscode.workspace.fs.readFile(specUri));
   if (isSuiteText(text) && context) { await showSuiteRun(context, specUri, sqlServerRunner, crossExecutor); return; }
-  const contract = await resolveBaseline(parseContract(text), specUri.toString(), vscodeSuiteIO);
+  const executable = await resolveExecutableContract(parseContract(text), specUri.toString(), vscodeSuiteIO);
+  const contract = await resolveBaseline(executable.contract, specUri.toString(), vscodeSuiteIO);
   let targets = configuredTargets(specUri, contract);
   const sqlTargets = resolveSqlServerTargets(contract, false).filter(hasSqlServerConnection);
   if (targets.length === 0 && sqlTargets.length === 0) {
@@ -515,15 +528,18 @@ class ContractEditorProvider implements vscode.CustomTextEditorProvider {
     let stale = false;
     let runNotice = "";
     let resultsSource: "run" | "imported" = "run";
+    let importedDefinitionFingerprint: string | null | undefined;
     let importedResultsName = "";
     let previewRule: string | undefined;
     let completedRuns = 0;
     let watchInputs = false;
     let consecutiveErrors = 0;
     let rerunRevision = 0;
+    let dependencies = new Set([document.uri.toString(), ...(suiteContext ? [suiteContext.uri.toString()] : [])]);
     const partialRunKeys = new Set<string>();
     const scheduler = new LiveTests<{ contract: CsvContract; preview?: string; targets?: ResolvedTarget[]; sqlTargets?: ResolvedSqlServerTarget[] }, SuiteRun[]>(async (draft, signal) => {
-      let contract = await resolveBaseline(draft.contract, document.uri.toString(), vscodeSuiteIO);
+      const executable = await resolveExecutableContract(draft.contract, document.uri.toString(), vscodeSuiteIO);
+      let contract = await resolveBaseline(executable.contract, document.uri.toString(), vscodeSuiteIO);
       let files = draft.targets ?? configuredTargets(document.uri, contract);
       let sqlTargets = draft.sqlTargets ?? resolveSqlServerTargets(contract, false);
       let preview: PreviewOptions | undefined;
@@ -588,7 +604,7 @@ class ContractEditorProvider implements vscode.CustomTextEditorProvider {
         });
         return report.runs.map((run, index) => ({ ...run, target: labels[index] ?? run.table ?? files[Number(run.target)]?.label ?? run.target }));
       } finally { await panel.webview.postMessage({ type: "runState", running: false }); }
-    }, (runs, key) => { completedRuns++; stale = false; resultsSource = "run"; importedResultsName = "";
+    }, (runs, key) => { completedRuns++; stale = false; resultsSource = "run"; importedDefinitionFingerprint = undefined; importedResultsName = "";
       const completed = runs.map(r => ({ ...r, target: r.target ?? r.member }));
       if (partialRunKeys.delete(key)) {
         const replacements = new Map(completed.map(run => [run.target, run]));
@@ -612,11 +628,14 @@ class ContractEditorProvider implements vscode.CustomTextEditorProvider {
         const contract = read();
         const savedTargets = configuredTargets(document.uri, contract);
         const activeTargets = manualTargets ?? savedTargets;
-        const dependencies = [document.uri.toString(), ...(suiteContext ? [suiteContext.uri.toString()] : [])];
-        dependencies.push(...baselineReferences(contract).map(ref => vscodeSuiteIO.resolve(document.uri.toString(), ref)));
-        if (watchInputs) dependencies.push(...activeTargets.filter(t => typeof t.source !== "string").map(t => t.source.toString()));
+        const nextDependencies = [document.uri.toString(), ...(suiteContext ? [suiteContext.uri.toString()] : [])];
+        const executable = await resolveExecutableContract(effective(contract), document.uri.toString(), vscodeSuiteIO);
+        nextDependencies.push(...baselineReferences(contract).map(ref => vscodeSuiteIO.resolve(document.uri.toString(), ref)));
+        nextDependencies.push(...executable.linkedTemplateProvenance.map(item => item.source));
+        if (watchInputs) nextDependencies.push(...activeTargets.filter(t => typeof t.source !== "string").map(t => t.source.toString()));
+        dependencies = new Set(nextDependencies);
         dependencyWatchers.set(dependencies);
-        const effectiveValue = effective(contract);
+        const effectiveValue = executable.contract;
         const sqlTargets = resolveSqlServerTargets(effectiveValue, false);
         const declaredSqlTargets = effectiveValue.sqlServer?.targets?.length ? effectiveValue.sqlServer.targets
           : effectiveValue.sqlServer?.schema && effectiveValue.sqlServer.table ? [{ ...effectiveValue.sqlServer, schema: effectiveValue.sqlServer.schema, table: effectiveValue.sqlServer.table }] : [];
@@ -626,6 +645,7 @@ class ContractEditorProvider implements vscode.CustomTextEditorProvider {
           resultColorMode: vscode.workspace.getConfiguration("csvContract").get<ResultColorMode>("resultColorMode", "binary"),
           documentVersion: document.version, dirty: document.isDirty,
           contract,
+          linkedTemplateProvenance: executable.linkedTemplateProvenance,
           contractName: vscode.workspace.asRelativePath(document.uri, false) + (memberId ? ` / ${memberId} (inline; saved in suite)` : ""),
           targetNames: [...activeTargets.map((target) => target.label), ...sqlTargets.map(sqlServerTargetLabel)],
           connectionOverview: declaredSqlTargets.map((target, index) => {
@@ -649,10 +669,11 @@ class ContractEditorProvider implements vscode.CustomTextEditorProvider {
     });
     const watcher = vscode.workspace.createFileSystemWatcher("**/*");
     const dependencyChange = (uri: vscode.Uri): void => {
+      if (uri.toString() === document.uri.toString() || uri.toString() === suiteContext?.uri.toString()) return;
       try {
         const contract = read();
         const inputChanged = watchInputs && (manualTargets ?? configuredTargets(document.uri, contract)).some(t => typeof t.source !== "string" && t.source.toString() === uri.toString());
-        if (inputChanged || baselineReferences(contract).some(ref => vscodeSuiteIO.resolve(document.uri.toString(), ref) === uri.toString())) { scheduler.change(); refreshRevision(); void postState(); }
+        if (inputChanged || dependencies.has(uri.toString())) { scheduler.change(); refreshRevision(); void postState(); }
       } catch { scheduler.change(); }
     };
     const dependencyWatchers = new DependencyWatchers(dependencyChange);
@@ -755,23 +776,32 @@ class ContractEditorProvider implements vscode.CustomTextEditorProvider {
         const exportRuns = isExcel || isReview ? latestRuns : filterResultRuns(latestRuns, String(message.filter ?? ""), message.selectedIssues);
         const exportContext = { filter: message.filter ?? "", selectedIssues: message.selectedIssues ?? [], stale, runNotice, totals: "original target scope; exported details may be selected or filtered" };
         const source = vscode.workspace.asRelativePath(document.uri, false);
+        const toolVersion = String(vscode.extensions.getExtension("incursa.csv-contract-vsce")?.packageJSON.version ?? "unknown");
+        const packageRuns = exportRuns.map(run => ({ ...run, workId: run.workId ?? `${source}::${run.target}`, evaluatedAt: run.evaluatedAt ?? run.result?.evaluatedAt,
+          scope: run.scope ?? (stale ? "stale-definition" : run.result?.preview?.scope === "sample" ? "sample" : "complete"), spec: run.spec ?? source }));
+        const selectedScope = isExcel || isReview ? "all" : JSON.stringify({ filter: message.filter ?? "", selectedIssues: [...(message.selectedIssues ?? [])].sort() });
         const completeDefinition = !stale && resultsSource !== "imported" && hasCompleteReviewDefinition(read());
+        const definitionState = resultsSource === "imported" ? "imported" as const : stale ? "stale" as const : "current" as const;
+        const definitionProvenance = packageDefinitionProvenance(definitionState,
+          completeDefinition ? reviewDefinitionText(read()) : undefined, importedDefinitionFingerprint);
+        const manifestOptions = { kind: "contract" as const, identity: source, ...definitionProvenance, toolVersion, selectedScope, sourceLabels: [source], evidenceMode: "detail" as const };
         const review = isReview ? createValidationReviewPackage({
           source,
-          toolVersion: String(vscode.extensions.getExtension("incursa.csv-contract-vsce")?.packageJSON.version ?? "unknown"),
+          toolVersion,
           definitions: completeDefinition ? [{ source, text: reviewDefinitionText(read()) }] : [],
           ...(completeDefinition ? { definitionBindings: Object.fromEntries(exportRuns.map(run => [`${source}::${run.target}`, [source]])) } : {}),
           provenance: { definitionState: stale ? "changed-since-run" : resultsSource === "imported" ? "imported-results" : completeDefinition ? "current-at-export" : "dependency-snapshots-unavailable" },
-          runs: exportRuns.map(run => ({ ...run, workId: `${source}::${run.target}`, evaluatedAt: run.result?.evaluatedAt,
-            scope: stale ? "stale-definition" : run.result?.preview?.scope === "sample" ? "sample" : "complete" }))
+          runs: exportRuns.map(run => ({ ...run, workId: run.workId ?? `${source}::${run.target}`, evaluatedAt: run.evaluatedAt ?? run.result?.evaluatedAt,
+            scope: run.scope ?? (stale ? "stale-definition" : run.result?.preview?.scope === "sample" ? "sample" : "complete") }))
         }) : undefined;
         const content = review ? format.label === "HTML review report" ? renderValidationReportHtml(review) : JSON.stringify(review, null, 2) + "\n"
           : format.label === "JSON"
-          ? JSON.stringify({ ...JSON.parse(validationRunExportJson(vscode.workspace.asRelativePath(document.uri, false), exportRuns)), exportScope: exportContext }, null, 2)
-          : format.label === "CSV" ? issueRunsToCsv(exportRuns, exportContext)
+          ? JSON.stringify({ ...JSON.parse(validationRunExportJson(source, packageRuns, manifestOptions)), exportScope: exportContext }, null, 2)
+          : format.label === "CSV" ? issueRunsToCsv(packageRuns, exportContext, manifestOptions)
           : undefined;
-        if (isExcel) await exportValidationWorkbook(outputUri, exportRuns, {
-          title: `${contractFilename} validation results`, testLabel: contractFilename, checkCatalog: () => contractCheckCatalog(read())
+        if (isExcel) await exportValidationWorkbook(outputUri, packageRuns, {
+          title: `${contractFilename} validation results`, testLabel: contractFilename, checkCatalog: () => contractCheckCatalog(read()),
+          packageKind: "contract", packageIdentity: source, ...definitionProvenance, toolVersion, selectedScope, sourceLabels: [source]
         }, format.excelMode!);
         else await vscode.workspace.fs.writeFile(outputUri, new TextEncoder().encode(content!));
         const totalIssueCount = latestRuns.reduce((total, run) => total + (run.result?.issueCount ?? 0), 0);
@@ -796,15 +826,20 @@ class ContractEditorProvider implements vscode.CustomTextEditorProvider {
         const savedValue: unknown = JSON.parse(savedText);
         const review = savedValue && typeof savedValue === "object" && "schema" in savedValue && savedValue.schema === VALIDATION_REVIEW_PACKAGE_SCHEMA
           ? parseValidationReviewPackage(savedText) : undefined;
-        const imported = review ? { contract: review.source.reference, exportedAt: review.identity.createdAt, runs: review.targets }
-          : parseValidationRunExport(savedText);
+        const legacy = review ? undefined : parseValidationRunExport(savedText);
+        const imported = review ? { contract: review.source.reference, exportedAt: review.identity.createdAt, runs: review.targets } : legacy!;
         const expected = vscode.workspace.asRelativePath(document.uri, false).replaceAll("\\", "/");
         const declared = imported.contract.replaceAll("\\", "/");
         if (declared !== expected) {
           throw new Error(`These results belong to ${imported.contract}, not ${expected}. Use Open Saved Review Package to inspect a relocated package without attaching it to this contract.`);
         }
-        latestRuns = imported.runs.map(run => ({ target: run.target, result: run.result, status: run.status, error: run.error }));
+        latestRuns = imported.runs.map(run => ({ runId: run.runId, workId: run.workId, evaluatedAt: run.evaluatedAt, scope: run.scope,
+          spec: "spec" in run ? run.spec : undefined,
+          target: run.target, result: run.result, status: run.status, error: run.error }));
         resultsSource = "imported";
+        if (review) {
+          importedDefinitionFingerprint = importedPackageDefinitionFingerprint(review.targets);
+        } else importedDefinitionFingerprint = legacy!.manifest.identity.definitionFingerprint;
         importedResultsName = selected[0].path.split("/").at(-1) ?? "results.json";
         stale = false;
         const exported = imported.exportedAt && Number.isFinite(Date.parse(imported.exportedAt))
@@ -899,7 +934,7 @@ class ContractEditorProvider implements vscode.CustomTextEditorProvider {
       } else if (message.type === "openYaml") {
         await vscode.commands.executeCommand("vscode.openWith", document.uri, "default");
       } else if (message.type === "generateSqlServerValidation") {
-        const contract = effective(read());
+        const contract = (await resolveExecutableContract(effective(read()), document.uri.toString(), vscodeSuiteIO)).contract;
         const targets = resolveSqlServerTargets(contract, false);
         const chosen = await vscode.window.showQuickPick(targets.map(target => ({ label: sqlServerTargetLabel(target), target })), { title: "Generate SQL from current draft" });
         if (chosen) {
@@ -921,13 +956,78 @@ class ContractEditorProvider implements vscode.CustomTextEditorProvider {
           if (value === undefined) return;
           parameters[key] = value;
         }
+        const mode = template.id && template.version
+          ? await vscode.window.showQuickPick(["Link pinned template", "Insert independent rule copies"], {
+              title: template.name,
+              placeHolder: "Linked rules remain pinned and require an explicit reviewed update. Inserted copies remain independent."
+            })
+          : "Insert independent rule copies";
+        if (!mode) return;
         const original = read();
+        if (mode === "Link pinned template") {
+          const id = await vscode.window.showInputBox({
+            title: "Linked-template binding ID",
+            value: template.id,
+            validateInput: value => /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value) && !original.linkedTemplates?.some(binding => binding.id === value)
+              ? undefined : "Use a unique ID containing letters, numbers, dots, underscores or hyphens."
+          });
+          if (!id) return;
+          const ref = relativeTargetPath(document.uri, source);
+          const provisional: LinkedTemplateUse = { id, ref, template: template.id!, version: template.version!, sha256: "0".repeat(64), parameters, snapshot: [] };
+          const draft: CsvContract = { ...original, linkedTemplates: [...(original.linkedTemplates ?? []), provisional] };
+          const proposal = await previewLinkedTemplateUpdate(draft, id, document.uri.toString(), vscodeSuiteIO);
+          const preview = await vscode.workspace.openTextDocument({ language: "yaml", content: serializeContract({ version: 1, schema: original.schema, rules: proposal.proposedUse.snapshot }) });
+          await vscode.window.showTextDocument(preview, { viewColumn: vscode.ViewColumn.Beside });
+          const accepted = await vscode.window.showInformationMessage(
+            `Link ${proposal.proposedUse.template}@${proposal.proposedUse.version} with ${proposal.proposedUse.snapshot.length} reviewed rule(s)?`,
+            { modal: true, detail: `Source: ${proposal.referencedSource}\nSHA-256: ${proposal.proposedSha256}\nNo contract change occurs until you choose Link.` },
+            "Link"
+          );
+          if (accepted !== "Link") return;
+          if (JSON.stringify(read()) !== JSON.stringify(original)) throw new Error("Contract changed while reviewing the linked template.");
+          const checked = await previewLinkedTemplateUpdate(draft, id, document.uri.toString(), vscodeSuiteIO);
+          if (checked.proposedSha256 !== proposal.proposedSha256 || JSON.stringify(checked.proposedUse.snapshot) !== JSON.stringify(proposal.proposedUse.snapshot)) throw new Error("Template changed while reviewing; preview it again.");
+          await write({ ...original, linkedTemplates: [...(original.linkedTemplates ?? []), proposal.proposedUse] });
+          return;
+        }
         const next = insertTemplate(original, template, parameters);
         const preview = await vscode.workspace.openTextDocument({ language: "yaml", content: serializeContract(next) });
         await vscode.window.showTextDocument(preview, { viewColumn: vscode.ViewColumn.Beside });
         if (await vscode.window.showInformationMessage("Insert these reviewed template rules?", { modal: true }, "Insert") !== "Insert") return;
         if (JSON.stringify(read()) !== JSON.stringify(original)) throw new Error("Contract changed while reviewing template.");
         await write(next);
+      } else if (message.type === "updateLinkedTemplate") {
+        const original = read();
+        const uses = original.linkedTemplates ?? [];
+        if (!uses.length) throw new Error("This contract has no linked templates.");
+        const selected = uses.length === 1 ? uses[0] : (await vscode.window.showQuickPick(uses.map(use => ({
+          label: use.id, description: `${use.template}@${use.version}`, detail: use.ref, use
+        })), { title: "Preview linked-template update", placeHolder: "Choose the exact binding to review" }))?.use;
+        if (!selected) return;
+        const version = document.version;
+        const proposal = await previewLinkedTemplateUpdate(original, selected.id, document.uri.toString(), vscodeSuiteIO);
+        if (!proposal.changed) {
+          void vscode.window.showInformationMessage(`Linked-template binding '${selected.id}' is already pinned to the current reviewed rules.`);
+          return;
+        }
+        const before = await vscode.workspace.openTextDocument({ language: "yaml", content: serializeContract({ version: 1, schema: original.schema, rules: selected.snapshot }) });
+        const after = await vscode.workspace.openTextDocument({ language: "yaml", content: serializeContract({ version: 1, schema: original.schema, rules: proposal.proposedUse.snapshot }) });
+        await vscode.commands.executeCommand("vscode.diff", before.uri, after.uri, `Linked-template update: ${selected.id}`);
+        const detail = [
+          `Source: ${proposal.referencedSource}`,
+          `Version: ${proposal.pinnedVersion} -> ${proposal.proposedVersion}`,
+          `SHA-256: ${proposal.pinnedSha256} -> ${proposal.proposedSha256}`,
+          `Rules: ${proposal.added.length} added, ${proposal.removed.length} removed, ${proposal.changedRules.length} changed, ${proposal.unchanged.length} unchanged`,
+          `Added: ${proposal.added.map(item => item.id).join(", ") || "none"}`,
+          `Removed: ${proposal.removed.map(item => item.id).join(", ") || "none"}`,
+          `Changed: ${proposal.changedRules.map(item => item.id).join(", ") || "none"}`,
+          "The contract is not changed until you choose Apply."
+        ].join("\n");
+        if (await vscode.window.showInformationMessage(`Apply the reviewed linked-template update for '${selected.id}'?`, { modal: true, detail }, "Apply") !== "Apply") return;
+        if (document.version !== version || JSON.stringify(read()) !== JSON.stringify(original)) throw new Error("Contract changed during linked-template review; preview again.");
+        const checked = await previewLinkedTemplateUpdate(original, selected.id, document.uri.toString(), vscodeSuiteIO);
+        if (checked.proposedSha256 !== proposal.proposedSha256 || JSON.stringify(checked.proposedUse.snapshot) !== JSON.stringify(proposal.proposedUse.snapshot)) throw new Error("Template changed during linked-template review; preview again.");
+        await write({ ...original, linkedTemplates: uses.map(use => use.id === selected.id ? proposal.proposedUse : use) });
       } else if (message.type === "preflight") {
         if (!this.sqlSchemaReader) throw new Error("SQL preflight requires the desktop extension host.");
         const contract = effective(read());

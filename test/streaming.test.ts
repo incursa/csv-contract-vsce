@@ -6,7 +6,9 @@ import { tmpdir } from "node:os";
 import type { CsvContract } from "../src/core/model";
 import { resultHealth } from "../src/core/result-health";
 import { readCsvRecords } from "../src/node/csv-stream";
+import { PartitionedGroupStore } from "../src/node/group-store";
 import { validateCsvFile } from "../src/node/streaming-validator";
+import { PartitionedUniquenessStore } from "../src/node/uniqueness-store";
 
 async function withTempFile(content: string, action: (path: string, directory: string) => Promise<void>): Promise<void> {
   const directory = await mkdtemp(join(tmpdir(), "csv-contract-test-"));
@@ -90,6 +92,44 @@ test("cancellation before materialized uniqueness scanning cannot publish a resu
     assert.equal(enteredMaterializedPhase, true);
     assert.deepEqual(await readdir(directory), ["input.csv"]);
   });
+});
+
+test("disk-backed uniqueness finalization observes cancellation and cleans its store", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "csv-contract-unique-cancel-"));
+  const store = new PartitionedUniquenessStore(directory, 8, 64);
+  const controller = new AbortController();
+  try {
+    for (let row = 1; row <= 1000; row++) store.add(0, "duplicate", row);
+    let duplicates = 0;
+    await assert.rejects(store.findDuplicates(() => {
+      duplicates++;
+      controller.abort(new Error("synthetic uniqueness finalization cancellation"));
+    }, controller.signal), /synthetic uniqueness finalization cancellation/);
+    assert.equal(duplicates, 1);
+  } finally {
+    store.dispose();
+  }
+  assert.deepEqual(await readdir(directory), []);
+  await rm(directory, { recursive: true, force: true });
+});
+
+test("disk-backed group finalization observes cancellation and cleans its store", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "csv-contract-group-cancel-"));
+  const store = new PartitionedGroupStore(directory, 8, 64);
+  const controller = new AbortController();
+  try {
+    for (let row = 1; row <= 1000; row++) store.add(0, `group-${row}`, `Group ${row}`, "value", row);
+    let groups = 0;
+    await assert.rejects(store.readGroups(() => {
+      groups++;
+      controller.abort(new Error("synthetic group finalization cancellation"));
+    }, controller.signal), /synthetic group finalization cancellation/);
+    assert.equal(groups, 1);
+  } finally {
+    store.dispose();
+  }
+  assert.deepEqual(await readdir(directory), []);
+  await rm(directory, { recursive: true, force: true });
 });
 
 test("streaming validator applies multiple contracts in one pass", async () => {

@@ -174,17 +174,39 @@ definitions are flagged when comparing; missing/unexecuted work is not considere
 newly passing. Retention is configurable from 0 to 1000. Comparisons include stable rule IDs, selected/passed/failed counts when available, and explicit missing-result availability. Stale results cannot be saved as a current-definition snapshot.
 
 **Insert rule template** reads reviewed YAML/JSON, prompts for parameters and
-previews ordinary inserted rules. Existing rules are never linked to later
-template changes. IDs must remain unique. Example:
+previews the expanded rules. A copy-only template inserts ordinary independent
+rules. A linked template additionally declares a stable `id` and `version`; the
+Workbench can then create a local binding that pins the complete source bytes by
+SHA-256 and retains the reviewed expanded-rule snapshot. IDs must remain unique.
+Example:
 
 ```yaml
 templateVersion: 1
+id: required-identifier
+version: 1.0.0
 name: Required identifier
 parameters: [column, ruleId]
 rules:
   - id: '${ruleId}'
     expect: {column: '${column}', operator: notNull}
 ```
+
+Linked bindings use a relative local `ref`, template identity, exact version,
+SHA-256, parameter values, and a `snapshot` of the expanded ordinary rules. The
+loader verifies every field before making those rules executable. Missing files,
+URLs, absolute paths, cycles, identity/version/hash mismatches, invalid
+parameters, and snapshot differences fail closed. Existing copy-only templates
+remain independent and need no linked metadata.
+
+When linked source bytes change, **Preview linked-template update** compares the
+stored snapshot with the candidate expansion and lists added, removed, changed,
+and unchanged rule IDs. The binding is updated only after the user reviews the
+YAML diff and confirms the exact candidate. A second source/document check runs
+immediately before the edit, so a concurrently changed template cannot be
+accepted from an obsolete preview. `csv-contract explain --spec <definition>`
+reports the resolved template identity, version, SHA-256, source, and binding;
+the single-contract and suite Workbenches display the same verified provenance.
+No template path is fetched remotely and template files contain data, not code.
 
 Coverage diagnostics flag empty data-validation coverage, missing targets,
 undeclared predicate columns, identical rules, simple contradictory unconditional
@@ -271,10 +293,13 @@ in the extension/CLI process environment to an integer from 1 to 600000 to chang
 it; restart the extension host to replace existing pools. Opening files still
 does not connect. `CSV_CONTRACT_SQL_RETRIES` defaults to 0; explicitly setting 1
 or 2 retries only timeout/socket/reset query errors with short backoff. Assertion
-results and permission/SQL errors are never retried. Cancellation invokes the
-driver's request cancellation and discards stale completions. Pool acquisition
-and synchronous CSV evaluation cannot be interrupted mid-operation; subsequent
-work waits rather than overlapping. No database data polling is implemented.
+results and permission/SQL errors are never retried. Cancellation aborts profile
+connection startup, invokes the driver's active-request cancellation, terminates
+the isolated Windows integrated-authentication worker, and discards stale
+completions. Browser in-memory CSV evaluation cannot be interrupted mid-operation;
+subsequent work waits rather than overlapping. Node streaming CSV evaluation
+aborts active reads and disk-backed finalization, removes temporary stores, and
+publishes no partial result. No database data polling is implemented.
 
 **Run history → Set retention limit** accepts 0–1000 snapshots per contract/suite,
 default 20. Zero disables new snapshots. The current history is pruned immediately;
@@ -301,11 +326,11 @@ with one failed assertion on mismatch/invalid input, not a count of bad rows.
 
 Current boundaries:
 
-- Linked templates remain an optional future design; inserted rules are independent.
-- In-flight pool acquisition and synchronous CSV work cannot be interrupted. Completion is discarded when stale.
+- Linked templates are local, pinned rule-data dependencies. They do not fetch remote content, execute template code, or update silently; inserted rule copies remain independent.
+- Browser in-memory CSV work cannot be interrupted, and its completion is discarded when stale. Profile connection startup and active SQL requests are cancellation-aware; Windows integrated-authentication runs terminate their isolated worker. Node streaming CSV work is canceled at read, row-processing, and disk-backed finalization boundaries and removes its temporary stores before completion.
 - CSV targets share their contract baseline; heterogeneous schemas belong in independent suite members. SQL targets support baseline overrides.
 - Cross-checks require one target per participant. SQL pairs must share a connection; CSV/SQL pairs are not supported. SQL scopes require environment values.
-- Unique-key metadata records index names and ordinals, not foreign-key definitions or filtered-index expressions. Type/key impact still requires review.
+- SQL baselines retain foreign-key definitions, including ordered column pairs, and index definitions, including filter expressions, when catalog metadata is available. Unavailable catalog metadata remains explicitly unknown, and type/key impact still requires review.
 
 Remote database verification remains separately unperformed because it requires the owner's approval.
 Contracts remain `version: 1` and suites `suiteVersion: 1`. Existing literal values,

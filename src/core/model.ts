@@ -292,6 +292,7 @@ export type CsvTarget =
 export interface CsvContract {
   version: 1;
   rulePacks?: import("./rule-packs").RulePackUse[];
+  linkedTemplates?: import("./authoring").LinkedTemplateUse[];
   baseline?: import("./baseline").BaselineBinding;
   /** Opaque annotations, preserved without execution behavior. */
   metadata?: Record<string, unknown>;

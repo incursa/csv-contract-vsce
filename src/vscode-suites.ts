@@ -15,6 +15,7 @@ import { resolveSqlServerTargets } from "./core/sql-server-targets";
 import { parseCsv, validateCsv } from "./core/contract";
 import { renderSuiteWorkbench, type SuiteMemberProgress, type SuiteRunProgress, type SuiteTargetProgress } from "./suite-workbench";
 import { suiteErrorsCsv, updateSuiteConnection, updateSuiteEnvironmentPolicy, updateSuiteTargetOverride } from "./suite-actions";
+import { createPackageManifest, packageDefinitionProvenance, type PackageManifestOptions } from "./core/package-manifest";
 import { contractCheckCatalog } from "./bad-rows-xlsx";
 import { confirmWorkbookEvidenceMode, exportValidationWorkbook } from "./vscode-workbook-export";
 import { hasCompleteReviewDefinition, reviewDefinitionText } from "./core/review-provenance";
@@ -305,6 +306,7 @@ export async function resolveSuiteEditor(document: vscode.TextDocument, panel: v
       const fingerprints = new Map<string, string>();
       for (const member of suite.members) {
         nextDependencies.add(member.source);
+        for (const template of member.linkedTemplateProvenance ?? []) nextDependencies.add(template.source);
         if (member.contract) for (const ref of baselineReferences(member.contract)) nextDependencies.add(vscodeSuiteIO.resolve(member.source, ref));
         if (member.contract) member.contract = await resolveBaseline(member.contract, member.source, vscodeSuiteIO);
         const inputRevisions: unknown[] = [];
@@ -318,7 +320,12 @@ export async function resolveSuiteEditor(document: vscode.TextDocument, panel: v
       }
       if (revision !== refreshGeneration) return;
       currentSuite = suite;
-      dependencies = nextDependencies;
+      // Keep the last verified dependency set while a member is invalid. A changed
+      // template may be the reason resolution failed, and its repair must still
+      // trigger another refresh even though failed members expose no provenance.
+      dependencies = suite.members.some(member => member.error)
+        ? new Set([...dependencies, ...nextDependencies])
+        : nextDependencies;
       dependencyWatchers.set(dependencies);
       for (const [id, value] of fingerprints) if (previous.get(id) !== value) affected.add(id);
       const crossFingerprint = JSON.stringify([suite.crossChecks ?? [], suite.targetMatrix ?? []]);
@@ -441,8 +448,15 @@ export async function resolveSuiteEditor(document: vscode.TextDocument, panel: v
             format.startsWith("Detailed CSV") ? "csv" : format.startsWith("Detailed JSON") ? "json" : "validation-package.xlsx";
           const destination = await vscode.window.showSaveDialog({ title: "Export suite results", defaultUri: vscode.Uri.joinPath(document.uri, "..", `${snapshot.suite}.results.${extension}`), filters: format.startsWith("HTML review") ? { HTML: ["html"] } : format.includes("JSON") ? { JSON: ["json"] } : format.startsWith("Detailed CSV") ? { CSV: ["csv"] } : { "Excel workbooks": ["xlsx"] } });
           if (!destination) return;
+          const toolVersion = String(context?.extension.packageJSON.version ?? "unknown");
+          const sourceLabels = [document.uri.toString(), ...(currentSuite?.members.map(member => member.source) ?? [])];
+          const definitionProvenance = packageDefinitionProvenance(stale ? "stale" : "current",
+            reportDefinitions ?? (!stale ? currentSuite ?? document.getText() : undefined));
+          const detailManifestOptions: PackageManifestOptions = { kind: "suite", identity: snapshot.suite, ...definitionProvenance, toolVersion,
+            selectedScope: JSON.stringify({ members: message.memberIds ? [...message.memberIds].sort() : "all", filter: message.resultFilter ?? "", selectedIssues: [...(message.selectedIssues ?? [])].sort() }),
+            sourceLabels, evidenceMode: "detail" };
           const content = format.startsWith("HTML review") ? renderValidationReportHtml(review!) : format.startsWith("Review package") ? JSON.stringify(review, null, 2) + "\n" :
-            format.startsWith("Detailed CSV") ? suiteErrorsCsv(snapshot.runs, exportScope) : format.startsWith("Detailed JSON") ? JSON.stringify({ schema: "incursa.csv-suite-results/v1", ...snapshot }, null, 2) + "\n"
+            format.startsWith("Detailed CSV") ? suiteErrorsCsv(snapshot.runs, exportScope, detailManifestOptions) : format.startsWith("Detailed JSON") ? JSON.stringify({ schema: "incursa.csv-suite-results/v1", manifest: createPackageManifest(snapshot.suite, snapshot.runs, detailManifestOptions), ...snapshot }, null, 2) + "\n"
             : undefined;
           if (isExcel) await exportValidationWorkbook(destination, scoped.map(run => ({ ...run, target: run.table ?? run.target ?? run.member })), { title: `${snapshot.suite} validation results`, checkCatalog: run => {
               if (run.member?.startsWith("cross:")) {
@@ -451,7 +465,8 @@ export async function resolveSuiteEditor(document: vscode.TextDocument, panel: v
               }
               const member = currentSuite?.members.find(candidate => candidate.id === run.member);
               return member?.contract ? contractCheckCatalog(member.contract) : [];
-            } }, excelMode);
+            }, packageKind: "suite", packageIdentity: snapshot.suite, ...definitionProvenance, toolVersion,
+            selectedScope: message.memberIds ? [...message.memberIds].sort() : "all", sourceLabels }, excelMode);
           else await vscode.workspace.fs.writeFile(destination, new TextEncoder().encode(content!));
           notice = `Exported results to ${destination.fsPath}`;
           await render();
@@ -497,6 +512,11 @@ export const vscodeSuiteIO: SuiteIO = {
   read: async (source) => {
     const open = vscode.workspace.textDocuments.find((d) => d.uri.toString() === source);
     return open?.getText() ?? new TextDecoder().decode(await vscode.workspace.fs.readFile(vscode.Uri.parse(source)));
+  },
+  readBytes: async (source) => {
+    const open = vscode.workspace.textDocuments.find((d) => d.uri.toString() === source);
+    if (open?.isDirty) throw new Error(`Save ${open.fileName || source} before verifying its exact linked-template bytes.`);
+    return vscode.workspace.fs.readFile(vscode.Uri.parse(source));
   },
   resolve: (source, ref) => {
     if (/^[A-Za-z]:[\\/]/.test(ref) || ref.startsWith("\\\\")) return vscode.Uri.file(ref).toString();

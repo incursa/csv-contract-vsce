@@ -23,6 +23,8 @@ Synthetic blank records exercise translation and verdict parity; they do not est
 
 Mocked SQL tests cover planning, summaries, bounded previews, connection precedence, cancellation, retries, cleanup, quoting, and numeric guards without proving driver or database compatibility. Claims about SQL Server, ODBC, Windows authentication, stored procedures, or live data require an explicitly authorized run against the named environment.
 
+Linked templates are limited to verified local relative references with exact identity, version, SHA-256, parameters, and a reviewed rule snapshot. Source drift fails closed, and applying an update requires an explicit Workbench diff and confirmation. CSV targets share a contract baseline, and cross-connection checks are unsupported.
+
 Record database-backed evidence with the source definition revision, connection class, driver/authentication mode, scope, timestamps, redactions, and outcome. Never commit credentials or protected row data.
 
 ## Evidence interpretation

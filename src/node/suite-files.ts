@@ -8,6 +8,7 @@ import type { CsvContract } from "../core/model";
 
 export const fileSuiteIO: SuiteIO = {
   read: (path) => readFile(path, "utf8"),
+  readBytes: async (path) => new Uint8Array(await readFile(path)),
   resolve: (containing, ref) => resolve(dirname(containing), ref),
   canonical: async (path) => { const actual = await realpath(path); return process.platform === "win32" ? actual.toLowerCase() : actual; }
 };
@@ -59,6 +60,11 @@ function rebaseTargets(doc: Document, from: string, to: string): string[] {
     doc.setIn(["rulePacks", index, "ref"], relative(dirname(to), absolute).split(sep).join("/") || absolute);
     dependencies.push(`rule pack: ${absolute}`);
   }
+  for (const [index, use] of (value.linkedTemplates ?? []).entries()) if (use.ref) {
+    const absolute = resolve(dirname(from), use.ref);
+    doc.setIn(["linkedTemplates", index, "ref"], relative(dirname(to), absolute).split(sep).join("/") || absolute);
+    dependencies.push(`linked template: ${absolute}`);
+  }
   return dependencies;
 }
 function comparable(contract: CsvContract, source: string, defaults?: SuiteConnection): string {
@@ -67,6 +73,7 @@ function comparable(contract: CsvContract, source: string, defaults?: SuiteConne
   if (copy.baseline && "ref" in copy.baseline) copy.baseline.ref = resolve(dirname(source), copy.baseline.ref);
   for (const target of copy.sqlServer?.targets ?? []) if (target.baseline && "ref" in target.baseline) target.baseline.ref = resolve(dirname(source), target.baseline.ref);
   for (const use of copy.rulePacks ?? []) use.ref = resolve(dirname(source), use.ref);
+  for (const use of copy.linkedTemplates ?? []) use.ref = resolve(dirname(source), use.ref);
   return JSON.stringify(copy);
 }
 function virtualSuiteIO(files: { path: string; text: string }[]): SuiteIO {
@@ -74,6 +81,9 @@ function virtualSuiteIO(files: { path: string; text: string }[]): SuiteIO {
   const virtual = new Map(files.map((file) => [key(file.path), file.text]));
   return {
     read: (path) => virtual.has(key(path)) ? Promise.resolve(virtual.get(key(path))!) : fileSuiteIO.read(path),
+    readBytes: (path) => virtual.has(key(path))
+      ? Promise.resolve(new TextEncoder().encode(virtual.get(key(path))!))
+      : fileSuiteIO.readBytes!(path),
     resolve: fileSuiteIO.resolve,
     canonical: (path) => virtual.has(key(path)) ? Promise.resolve(key(path)) : fileSuiteIO.canonical!(path)
   };
