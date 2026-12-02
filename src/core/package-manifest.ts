@@ -63,6 +63,15 @@ export interface ValidationPackageManifest {
 
 export type PackageDefinitionState = "current" | "stale" | "imported";
 
+/** Preserve one package-wide fingerprint only when every imported target has the same binding. */
+export function importedPackageDefinitionFingerprint(
+  targets: ReadonlyArray<{ definitionFingerprints: readonly string[] }>
+): string | null {
+  if (!targets.length || targets.some(target => target.definitionFingerprints.length !== 1)) return null;
+  const fingerprints = new Set(targets.map(target => target.definitionFingerprints[0]));
+  return fingerprints.size === 1 ? [...fingerprints][0] : null;
+}
+
 /** Bind a package only to definition evidence that belongs to the completed run. */
 export function packageDefinitionProvenance(
   state: PackageDefinitionState,

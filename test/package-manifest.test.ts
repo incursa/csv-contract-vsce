@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createPackageManifest, packageDefinitionProvenance, parsePackageManifest, VALIDATION_PACKAGE_MANIFEST_SCHEMA } from "../src/core/package-manifest";
+import { createPackageManifest, importedPackageDefinitionFingerprint, packageDefinitionProvenance, parsePackageManifest, VALIDATION_PACKAGE_MANIFEST_SCHEMA } from "../src/core/package-manifest";
 import type { ValidationResult } from "../src/core/model";
 
 function result(overrides: Partial<ValidationResult> = {}): ValidationResult {
@@ -89,4 +89,20 @@ test("stale and imported exports never substitute an unevaluated current definit
   assert.equal(legacyImport.identity.definitionFingerprint, null);
   assert.equal(legacyImport.evidence.complete, false);
   assert.match(legacyImport.completenessNotices.join(" "), /imported results did not retain/i);
+});
+
+test("imported review provenance requires the same singleton fingerprint on every target", () => {
+  const fingerprint = `sha256-${"a".repeat(64)}`;
+  assert.equal(importedPackageDefinitionFingerprint([
+    { definitionFingerprints: [fingerprint] },
+    { definitionFingerprints: [fingerprint] }
+  ]), fingerprint);
+  assert.equal(importedPackageDefinitionFingerprint([
+    { definitionFingerprints: [fingerprint] },
+    { definitionFingerprints: [] }
+  ]), null, "an unbound target prevents a package-wide binding");
+  assert.equal(importedPackageDefinitionFingerprint([
+    { definitionFingerprints: [fingerprint, `sha256-${"b".repeat(64)}`] }
+  ]), null, "an ambiguously bound target prevents a package-wide binding");
+  assert.equal(importedPackageDefinitionFingerprint([]), null);
 });

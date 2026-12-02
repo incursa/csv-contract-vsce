@@ -49,7 +49,7 @@ import { createValidationReviewPackage, parseValidationReviewPackage, VALIDATION
 import { renderValidationReportHtml } from "./validation-report";
 import { registerReviewPackageCommands } from "./vscode-review-packages";
 import { hasCompleteReviewDefinition, reviewDefinitionText } from "./core/review-provenance";
-import { packageDefinitionProvenance } from "./core/package-manifest";
+import { importedPackageDefinitionFingerprint, packageDefinitionProvenance } from "./core/package-manifest";
 import { isValidationContractPath, isValidationDefinitionPath, isValidationSuitePath, validationDefinitionPattern } from "./core/validation-files";
 
 const viewType = "csv-contract-vsce.contractEditor";
@@ -838,8 +838,7 @@ class ContractEditorProvider implements vscode.CustomTextEditorProvider {
           target: run.target, result: run.result, status: run.status, error: run.error }));
         resultsSource = "imported";
         if (review) {
-          const fingerprints = [...new Set(review.targets.flatMap(target => target.definitionFingerprints))];
-          importedDefinitionFingerprint = fingerprints.length === 1 ? fingerprints[0] : null;
+          importedDefinitionFingerprint = importedPackageDefinitionFingerprint(review.targets);
         } else importedDefinitionFingerprint = legacy!.manifest.identity.definitionFingerprint;
         importedResultsName = selected[0].path.split("/").at(-1) ?? "results.json";
         stale = false;
