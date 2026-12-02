@@ -55,6 +55,37 @@ test("FK actions and filtered index definitions produce deterministic collection
   assert.deepEqual(compareBaseline(baseline(metadata()), baseline(changed)).map(change => change.kind), ["foreignKeys", "indexes"]);
 });
 
+test("renamed and removed FK relationships retain review evidence and can be selectively accepted", () => {
+  const expected = baseline(metadata());
+  expected.policy = { changes: { foreignKeys: "warning" } };
+
+  const renamedMetadata = metadata();
+  assert.equal(renamedMetadata.foreignKeys?.availability, "available");
+  if (renamedMetadata.foreignKeys?.availability === "available") renamedMetadata.foreignKeys.items[0].name = "FK_Child_Parent_v2";
+  const renamed = baseline(renamedMetadata);
+  const renamedChanges = compareBaseline(expected, renamed);
+  assert.equal(renamedChanges.length, 1);
+  assert.equal(renamedChanges[0].kind, "foreignKeys");
+  assert.equal(renamedChanges[0].severity, "warning");
+  assert.equal(renamedChanges[0].before && (renamedChanges[0].before as { items: Array<{ name: string }> }).items[0].name, "FK_Child_Parent");
+  assert.equal(renamedChanges[0].after && (renamedChanges[0].after as { items: Array<{ name: string }> }).items[0].name, "FK_Child_Parent_v2");
+
+  const acceptedRename = acceptBaselineChanges(expected, renamed, [renamedChanges[0].id]);
+  assert.equal(acceptedRename.revision, 2);
+  assert.deepEqual(compareBaseline(acceptedRename, renamed), []);
+  assert.equal(expected.sqlMetadata?.foreignKeys?.availability === "available" && expected.sqlMetadata.foreignKeys.items[0].name, "FK_Child_Parent");
+
+  const removed = baseline({ foreignKeys: { availability: "available", items: [] }, indexes: metadata().indexes });
+  const removedChanges = compareBaseline(expected, removed);
+  assert.equal(removedChanges.length, 1);
+  assert.equal(removedChanges[0].kind, "foreignKeys");
+  assert.equal(removedChanges[0].before && (removedChanges[0].before as { items: unknown[] }).items.length, 1);
+  assert.equal(removedChanges[0].after && (removedChanges[0].after as { items: unknown[] }).items.length, 0);
+
+  const acceptedRemoval = acceptBaselineChanges(expected, removed, [removedChanges[0].id]);
+  assert.deepEqual(compareBaseline(acceptedRemoval, removed), []);
+});
+
 test("baseline parser retains canonical SQL metadata and unavailable metadata cannot be accepted", () => {
   const parsed = parseBaseline(JSON.stringify(baseline(metadata())));
   assert.equal(parsed.sqlMetadata?.foreignKeys?.availability, "available");
@@ -112,4 +143,36 @@ test("referenced-side FK metadata hidden by asymmetric permissions is unavailabl
   const captured = await session.captureSchema(target);
   assert.deepEqual(captured.sqlMetadata?.foreignKeys, { availability: "unavailable" });
   assert.deepEqual(captured.sqlMetadata?.indexes, { availability: "available", items: [] });
+});
+
+test("catalog query rejection records unavailable metadata without hiding cancellation or session failure", async () => {
+  const sessionFor = (catalogFailure: () => never) => {
+    const session = new SqlServerValidationSession(() => { throw new Error("Synthetic capture must not resolve a connection."); });
+    Object.defineProperty(session, "getPool", { value: async () => ({ api: { NVarChar: () => "nvarchar" }, pool: { request: () => {
+      const request = { input() { return request; }, cancel() {}, async query(text: string) {
+        if (text.includes("FROM sys.columns AS c")) return { recordset: columns };
+        return catalogFailure();
+      } };
+      return request;
+    } } }) });
+    return session;
+  };
+
+  const unavailable = await sessionFor(() => { throw Object.assign(new Error("Synthetic catalog access denied"), { code: "EREQUEST" }); }).captureSchema(target);
+  assert.deepEqual(unavailable.sqlMetadata, {
+    foreignKeys: { availability: "unavailable" },
+    indexes: { availability: "unavailable" }
+  });
+
+  await assert.rejects(
+    sessionFor(() => { throw Object.assign(new Error("Synthetic connection failure"), { code: "ESOCKET" }); }).captureSchema(target),
+    /Synthetic connection failure/
+  );
+
+  const controller = new AbortController();
+  const cancellation = new Error("Synthetic metadata cancellation");
+  await assert.rejects(
+    sessionFor(() => { controller.abort(cancellation); throw Object.assign(new Error("Driver canceled"), { code: "ECANCEL" }); }).captureSchema(target, controller.signal),
+    error => error === cancellation
+  );
 });

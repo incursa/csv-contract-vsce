@@ -855,7 +855,9 @@ async function readSqlMetadata(handle: SqlPoolHandle, target: ResolvedSqlServerT
   const request = handle.pool.request()
     .input("schema", handle.api.NVarChar(128), target.schema)
     .input("table", handle.api.NVarChar(128), target.table);
-  const result = await queryWithCancellation<Record<string, unknown>>(request, `
+  let result: sql.IResult<Record<string, unknown>>;
+  try {
+    result = await queryWithCancellation<Record<string, unknown>>(request, `
 DECLARE @qualifiedName nvarchar(517) = QUOTENAME(@schema) + N'.' + QUOTENAME(@table);
 DECLARE @objectId int = OBJECT_ID(@qualifiedName);
 DECLARE @metadataAvailable bit = CONVERT(bit, CASE WHEN HAS_PERMS_BY_NAME(@qualifiedName, N'OBJECT', N'VIEW DEFINITION') = 1 THEN 1 ELSE 0 END);
@@ -893,6 +895,11 @@ BEGIN
   SELECT TOP (0) N'' AS name, CONVERT(bit, 0) AS [unique], CONVERT(bit, 0) AS disabled, N'' AS filterPredicate,
     N'' AS [column], 0 AS keyOrdinal, 0 AS indexColumnOrdinal, CONVERT(bit, 0) AS descending, CONVERT(bit, 0) AS included;
 END;`, signal);
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (isSqlSessionFailure(error)) throw error;
+    return { foreignKeys: { availability: "unavailable" }, indexes: { availability: "unavailable" } };
+  }
   const sets = result.recordsets as unknown as [Array<{ metadataAvailable?: boolean | number }>, ForeignKeyMetadataRow[], IndexMetadataRow[]];
   if (sets[0]?.[0]?.metadataAvailable !== true && Number(sets[0]?.[0]?.metadataAvailable) !== 1) {
     return { foreignKeys: { availability: "unavailable" }, indexes: { availability: "unavailable" } };
@@ -920,6 +927,23 @@ END;`, signal);
     foreignKeys: foreignKeysAvailable ? { availability: "available", items: [...foreignKeys.values()] } : { availability: "unavailable" },
     indexes: { availability: "available", items: [...indexes.values()] }
   });
+}
+
+function isSqlSessionFailure(error: unknown): boolean {
+  const pending = [error];
+  const seen = new Set<object>();
+  while (pending.length) {
+    const candidate = pending.pop();
+    if (!candidate || typeof candidate !== "object" || seen.has(candidate)) continue;
+    seen.add(candidate);
+    const detail = candidate as { name?: unknown; code?: unknown; message?: unknown; cause?: unknown; originalError?: unknown };
+    if (detail.name === "AbortError") return true;
+    const code = typeof detail.code === "string" ? detail.code.toUpperCase() : "";
+    if (["EALREADYCONNECTED", "EALREADYCONNECTING", "ECANCEL", "ECONNCLOSED", "ECONNRESET", "EINSTLOOKUP", "ELOGIN", "ENOCONN", "ENOTOPEN", "ESOCKET", "ETIMEOUT"].includes(code)) return true;
+    if (typeof detail.message === "string" && /SQL session is closed|connection (?:is )?(?:closed|not open|not connected)/i.test(detail.message)) return true;
+    pending.push(detail.cause, detail.originalError);
+  }
+  return false;
 }
 
 function sqlBit(value: boolean | number): boolean { return value === true || Number(value) === 1; }
