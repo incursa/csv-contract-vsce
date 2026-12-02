@@ -220,6 +220,16 @@ The included Node CLI and PowerShell wrapper use a streaming validator for unatt
 
 CSV contents and contracts are processed locally. Validation Workbench does not upload validation data to a hosted service.
 
+## Contributor verification
+
+On a provisioned Debian 13 Linux worker, verify the registered dependencies and run the repository's normal `test:all` coverage with:
+
+```powershell
+pwsh -NoLogo -NoProfile -File .codex/bootstrap.ps1 -RunTests -VerifyOnly -SkipCodexUpdate
+```
+
+The command requires the worker dependencies declared by `.codex/worker.json` to be provisioned already; `-VerifyOnly` does not install missing dependencies. Windows integrated SQL authentication and the Windows PowerShell 5.1 suite are Windows-only coverage that runs separately on Windows, not through this Linux command.
+
 ## License
 
 The extension code and documentation are licensed under Apache-2.0. Validation Workbench and its product marks are Incursa brand assets and are not granted under that license.
