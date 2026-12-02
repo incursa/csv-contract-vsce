@@ -112,7 +112,11 @@ test("captureSchema uses parameter-bound catalog queries and groups synthetic me
           { name: "FK_Child_Parent", schema: "stage", table: "Child", referencedSchema: "core", referencedTable: "Parent", ordinal: 1, column: "TenantId", referencedColumn: "TenantId", updateAction: "NO_ACTION", deleteAction: "CASCADE" }
         ],
         [
+          { name: "IX_Child_All", unique: 0, disabled: 0, filterPredicate: null, column: "TenantId", keyOrdinal: 0, indexColumnOrdinal: 3, descending: 0, included: 1 },
+          { name: "IX_Child_All", unique: 0, disabled: 0, filterPredicate: null, column: "Status", keyOrdinal: 0, indexColumnOrdinal: 2, descending: 0, included: 1 },
+          { name: "IX_Child_All", unique: 0, disabled: 0, filterPredicate: null, column: "ParentId", keyOrdinal: 1, indexColumnOrdinal: 1, descending: 0, included: 0 },
           { name: "IX_Child_Active", unique: 1, disabled: 0, filterPredicate: "([Status]=(1))", column: "Status", keyOrdinal: 0, indexColumnOrdinal: 3, descending: 0, included: 1 },
+          { name: "IX_Child_Active", unique: 1, disabled: 0, filterPredicate: "([Status]=(1))", column: "ParentId", keyOrdinal: 2, indexColumnOrdinal: 2, descending: 1, included: 0 },
           { name: "IX_Child_Active", unique: 1, disabled: 0, filterPredicate: "([Status]=(1))", column: "TenantId", keyOrdinal: 1, indexColumnOrdinal: 1, descending: 0, included: 0 }
         ]
       ] };
@@ -123,7 +127,15 @@ test("captureSchema uses parameter-bound catalog queries and groups synthetic me
   assert.deepEqual(inputs, [["schema", "stage"], ["table", "Child"], ["schema", "stage"], ["table", "Child"]]);
   assert.equal(queries.length, 2);
   assert.equal(captured.sqlMetadata?.foreignKeys?.availability, "available");
-  assert.equal(captured.sqlMetadata?.indexes?.availability === "available" && captured.sqlMetadata.indexes.items[0].includedColumns[0].name, "Status");
+  assert.equal(captured.sqlMetadata?.indexes?.availability, "available");
+  if (captured.sqlMetadata?.indexes?.availability !== "available") assert.fail("Expected available index metadata.");
+  assert.deepEqual(captured.sqlMetadata.indexes.items.map(index => index.name), ["IX_Child_Active", "IX_Child_All"]);
+  assert.deepEqual(captured.sqlMetadata.indexes.items.map(index => index.unique), [true, false]);
+  assert.deepEqual(captured.sqlMetadata.indexes.items[0].keyColumns.map(column => `${column.ordinal}:${column.name}:${column.direction}`), ["1:TenantId:asc", "2:ParentId:desc"]);
+  assert.deepEqual(captured.sqlMetadata.indexes.items[0].includedColumns, [{ name: "Status", ordinal: 3 }]);
+  assert.deepEqual(captured.sqlMetadata.indexes.items[1].includedColumns, [{ name: "Status", ordinal: 2 }, { name: "TenantId", ordinal: 3 }]);
+  assert.equal(captured.sqlMetadata.indexes.items[0].filterPredicate, "([Status]=(1))");
+  assert.equal(captured.sqlMetadata.indexes.items[1].filterPredicate, null);
 });
 
 test("referenced-side FK metadata hidden by asymmetric permissions is unavailable, not empty", async () => {
@@ -175,4 +187,63 @@ test("catalog query rejection records unavailable metadata without hiding cancel
     sessionFor(() => { controller.abort(cancellation); throw Object.assign(new Error("Driver canceled"), { code: "ECANCEL" }); }).captureSchema(target, controller.signal),
     error => error === cancellation
   );
+});
+
+test("added, removed, and changed indexes retain evidence and support selective acceptance", () => {
+  const expected = baseline(metadata());
+  expected.policy = { changes: { indexes: "warning" } };
+
+  const addedMetadata = metadata();
+  assert.equal(addedMetadata.indexes?.availability, "available");
+  if (addedMetadata.indexes?.availability === "available") addedMetadata.indexes.items.push({
+    name: "IX_Child_All", unique: false, disabled: false, filterPredicate: null,
+    keyColumns: [{ name: "ParentId", ordinal: 1, direction: "asc" }],
+    includedColumns: [{ name: "Status", ordinal: 2 }]
+  });
+  const added = baseline(addedMetadata);
+  const addedChange = compareBaseline(expected, added)[0];
+  assert.equal(addedChange.kind, "indexes");
+  assert.equal(addedChange.severity, "warning");
+  assert.equal(addedChange.before && (addedChange.before as { items: unknown[] }).items.length, 1);
+  assert.equal(addedChange.after && (addedChange.after as { items: unknown[] }).items.length, 2);
+  assert.deepEqual(compareBaseline(acceptBaselineChanges(expected, added, [addedChange.id]), added), []);
+
+  const removed = baseline({ foreignKeys: metadata().foreignKeys, indexes: { availability: "available", items: [] } });
+  const removedChange = compareBaseline(expected, removed)[0];
+  assert.equal(removedChange.kind, "indexes");
+  assert.equal(removedChange.severity, "warning");
+  assert.equal(removedChange.before && (removedChange.before as { items: unknown[] }).items.length, 1);
+  assert.equal(removedChange.after && (removedChange.after as { items: unknown[] }).items.length, 0);
+  assert.deepEqual(compareBaseline(acceptBaselineChanges(expected, removed, [removedChange.id]), removed), []);
+
+  const changedMetadata = metadata();
+  assert.equal(changedMetadata.indexes?.availability, "available");
+  if (changedMetadata.indexes?.availability === "available") changedMetadata.indexes.items[0].filterPredicate = "([Status]=(2))";
+  const changed = baseline(changedMetadata);
+  const changedChange = compareBaseline(expected, changed)[0];
+  assert.equal(changedChange.kind, "indexes");
+  assert.equal(changedChange.severity, "warning");
+  assert.equal(changedChange.after && (changedChange.after as { items: Array<{ filterPredicate: string }> }).items[0].filterPredicate, "([Status]=(2))");
+  const accepted = acceptBaselineChanges(expected, changed, [changedChange.id]);
+  assert.deepEqual(compareBaseline(accepted, changed), []);
+  assert.equal(expected.sqlMetadata?.indexes?.availability === "available" && expected.sqlMetadata.indexes.items[0].filterPredicate, "([Status]=(1))");
+
+  const parsed = parseBaseline(JSON.stringify(added));
+  assert.deepEqual(compareBaseline(parsed, added), []);
+  assert.deepEqual(parseBaseline(JSON.stringify(parsed)).sqlMetadata?.indexes, parsed.sqlMetadata?.indexes);
+});
+
+test("legacy unique-key and primary-key metadata remain compatible with richer index capture", () => {
+  const legacy = baseline();
+  legacy.columns = legacy.columns.map((column, index) => index === 0
+    ? { ...column, primaryKeyOrdinal: 1, uniqueKeys: '[{"name":"UQ_Child_Tenant","ordinal":1}]' }
+    : { ...column });
+  const current = structuredClone(legacy);
+  current.sqlMetadata = metadata();
+  assert.deepEqual(compareBaseline(legacy, current), []);
+
+  const changed = structuredClone(current);
+  changed.columns[0].primaryKeyOrdinal = 2;
+  changed.columns[0].uniqueKeys = '[{"name":"UQ_Child_Tenant_v2","ordinal":1}]';
+  assert.deepEqual(compareBaseline(legacy, changed).map(change => change.kind), ["primaryKeyOrdinal", "uniqueKeys"]);
 });
