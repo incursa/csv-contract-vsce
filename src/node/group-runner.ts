@@ -40,7 +40,7 @@ async function sourceRows(path: string, wanted: Set<number>, signal?: AbortSigna
   const found = new Map<number, number>();
   if (!wanted.size) return found;
   let childRow = 2;
-  const lines = createInterface({ input: createReadStream(path), crlfDelay: Infinity });
+  const lines = createInterface({ input: createReadStream(path, { signal }), crlfDelay: Infinity });
   try {
     for await (const line of lines) {
       signal?.throwIfAborted();

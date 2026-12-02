@@ -79,7 +79,7 @@ export class PartitionedGroupStore {
       signal?.throwIfAborted();
       const groups = new Map<string, GroupValues>();
       let pending = Buffer.alloc(0);
-      for await (const chunk of createReadStream(partition.path, { highWaterMark: 1024 * 1024 })) {
+      for await (const chunk of createReadStream(partition.path, { highWaterMark: 1024 * 1024, signal })) {
         signal?.throwIfAborted();
         const content = pending.length > 0 ? Buffer.concat([pending, chunk]) : chunk;
         let offset = 0;

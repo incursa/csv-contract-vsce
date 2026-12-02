@@ -273,8 +273,10 @@ does not connect. `CSV_CONTRACT_SQL_RETRIES` defaults to 0; explicitly setting 1
 or 2 retries only timeout/socket/reset query errors with short backoff. Assertion
 results and permission/SQL errors are never retried. Cancellation invokes the
 driver's request cancellation and discards stale completions. Pool acquisition
-and synchronous CSV evaluation cannot be interrupted mid-operation; subsequent
-work waits rather than overlapping. No database data polling is implemented.
+and browser in-memory CSV evaluation cannot be interrupted mid-operation;
+subsequent work waits rather than overlapping. Node streaming CSV evaluation
+aborts active reads and disk-backed finalization, removes temporary stores, and
+publishes no partial result. No database data polling is implemented.
 
 **Run history → Set retention limit** accepts 0–1000 snapshots per contract/suite,
 default 20. Zero disables new snapshots. The current history is pruned immediately;
@@ -302,7 +304,7 @@ with one failed assertion on mismatch/invalid input, not a count of bad rows.
 Current boundaries:
 
 - Linked templates remain an optional future design; inserted rules are independent.
-- In-flight pool acquisition and synchronous CSV work cannot be interrupted. Completion is discarded when stale.
+- In-flight pool acquisition and browser in-memory CSV work cannot be interrupted. Completion is discarded when stale. Node streaming CSV work is canceled at read, row-processing, and disk-backed finalization boundaries and removes its temporary stores before completion.
 - CSV targets share their contract baseline; heterogeneous schemas belong in independent suite members. SQL targets support baseline overrides.
 - Cross-checks require one target per participant. SQL pairs must share a connection; CSV/SQL pairs are not supported. SQL scopes require environment values.
 - Unique-key metadata records index names and ordinals, not foreign-key definitions or filtered-index expressions. Type/key impact still requires review.
