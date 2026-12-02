@@ -59,6 +59,11 @@ function rebaseTargets(doc: Document, from: string, to: string): string[] {
     doc.setIn(["rulePacks", index, "ref"], relative(dirname(to), absolute).split(sep).join("/") || absolute);
     dependencies.push(`rule pack: ${absolute}`);
   }
+  for (const [index, use] of (value.linkedTemplates ?? []).entries()) if (use.ref) {
+    const absolute = resolve(dirname(from), use.ref);
+    doc.setIn(["linkedTemplates", index, "ref"], relative(dirname(to), absolute).split(sep).join("/") || absolute);
+    dependencies.push(`linked template: ${absolute}`);
+  }
   return dependencies;
 }
 function comparable(contract: CsvContract, source: string, defaults?: SuiteConnection): string {
@@ -67,6 +72,7 @@ function comparable(contract: CsvContract, source: string, defaults?: SuiteConne
   if (copy.baseline && "ref" in copy.baseline) copy.baseline.ref = resolve(dirname(source), copy.baseline.ref);
   for (const target of copy.sqlServer?.targets ?? []) if (target.baseline && "ref" in target.baseline) target.baseline.ref = resolve(dirname(source), target.baseline.ref);
   for (const use of copy.rulePacks ?? []) use.ref = resolve(dirname(source), use.ref);
+  for (const use of copy.linkedTemplates ?? []) use.ref = resolve(dirname(source), use.ref);
   return JSON.stringify(copy);
 }
 function virtualSuiteIO(files: { path: string; text: string }[]): SuiteIO {

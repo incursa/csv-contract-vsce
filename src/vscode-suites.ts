@@ -305,6 +305,7 @@ export async function resolveSuiteEditor(document: vscode.TextDocument, panel: v
       const fingerprints = new Map<string, string>();
       for (const member of suite.members) {
         nextDependencies.add(member.source);
+        for (const template of member.linkedTemplateProvenance ?? []) nextDependencies.add(template.source);
         if (member.contract) for (const ref of baselineReferences(member.contract)) nextDependencies.add(vscodeSuiteIO.resolve(member.source, ref));
         if (member.contract) member.contract = await resolveBaseline(member.contract, member.source, vscodeSuiteIO);
         const inputRevisions: unknown[] = [];
@@ -318,7 +319,12 @@ export async function resolveSuiteEditor(document: vscode.TextDocument, panel: v
       }
       if (revision !== refreshGeneration) return;
       currentSuite = suite;
-      dependencies = nextDependencies;
+      // Keep the last verified dependency set while a member is invalid. A changed
+      // template may be the reason resolution failed, and its repair must still
+      // trigger another refresh even though failed members expose no provenance.
+      dependencies = suite.members.some(member => member.error)
+        ? new Set([...dependencies, ...nextDependencies])
+        : nextDependencies;
       dependencyWatchers.set(dependencies);
       for (const [id, value] of fingerprints) if (previous.get(id) !== value) affected.add(id);
       const crossFingerprint = JSON.stringify([suite.crossChecks ?? [], suite.targetMatrix ?? []]);

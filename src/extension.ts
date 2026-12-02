@@ -1,7 +1,14 @@
 import { LiveTests } from "./core/live-tests";
 import { DependencyWatchers } from "./vscode-dependencies";
 import type { CrossExecutor } from "./core/cross-checks";
-import { insertTemplate, parseTemplate } from "./core/authoring";
+import {
+  insertTemplate,
+  linkedTemplateReferences,
+  parseTemplate,
+  previewLinkedTemplateUpdate,
+  resolveContractLinkedTemplates,
+  type LinkedTemplateUse
+} from "./core/authoring";
 import { manageHistory } from "./vscode-history";
 import { filterResultRuns } from "./results-view";
 import { errorDetails } from "./core/error-details";
@@ -523,7 +530,8 @@ class ContractEditorProvider implements vscode.CustomTextEditorProvider {
     let rerunRevision = 0;
     const partialRunKeys = new Set<string>();
     const scheduler = new LiveTests<{ contract: CsvContract; preview?: string; targets?: ResolvedTarget[]; sqlTargets?: ResolvedSqlServerTarget[] }, SuiteRun[]>(async (draft, signal) => {
-      let contract = await resolveBaseline(draft.contract, document.uri.toString(), vscodeSuiteIO);
+      const templates = await resolveContractLinkedTemplates(draft.contract, document.uri.toString(), vscodeSuiteIO);
+      let contract = await resolveBaseline(templates.contract, document.uri.toString(), vscodeSuiteIO);
       let files = draft.targets ?? configuredTargets(document.uri, contract);
       let sqlTargets = draft.sqlTargets ?? resolveSqlServerTargets(contract, false);
       let preview: PreviewOptions | undefined;
@@ -613,10 +621,12 @@ class ContractEditorProvider implements vscode.CustomTextEditorProvider {
         const savedTargets = configuredTargets(document.uri, contract);
         const activeTargets = manualTargets ?? savedTargets;
         const dependencies = [document.uri.toString(), ...(suiteContext ? [suiteContext.uri.toString()] : [])];
+        const templates = await resolveContractLinkedTemplates(effective(contract), document.uri.toString(), vscodeSuiteIO);
         dependencies.push(...baselineReferences(contract).map(ref => vscodeSuiteIO.resolve(document.uri.toString(), ref)));
+        dependencies.push(...templates.provenance.map(item => item.source));
         if (watchInputs) dependencies.push(...activeTargets.filter(t => typeof t.source !== "string").map(t => t.source.toString()));
         dependencyWatchers.set(dependencies);
-        const effectiveValue = effective(contract);
+        const effectiveValue = templates.contract;
         const sqlTargets = resolveSqlServerTargets(effectiveValue, false);
         const declaredSqlTargets = effectiveValue.sqlServer?.targets?.length ? effectiveValue.sqlServer.targets
           : effectiveValue.sqlServer?.schema && effectiveValue.sqlServer.table ? [{ ...effectiveValue.sqlServer, schema: effectiveValue.sqlServer.schema, table: effectiveValue.sqlServer.table }] : [];
@@ -626,6 +636,7 @@ class ContractEditorProvider implements vscode.CustomTextEditorProvider {
           resultColorMode: vscode.workspace.getConfiguration("csvContract").get<ResultColorMode>("resultColorMode", "binary"),
           documentVersion: document.version, dirty: document.isDirty,
           contract,
+          linkedTemplateProvenance: templates.provenance,
           contractName: vscode.workspace.asRelativePath(document.uri, false) + (memberId ? ` / ${memberId} (inline; saved in suite)` : ""),
           targetNames: [...activeTargets.map((target) => target.label), ...sqlTargets.map(sqlServerTargetLabel)],
           connectionOverview: declaredSqlTargets.map((target, index) => {
@@ -652,7 +663,8 @@ class ContractEditorProvider implements vscode.CustomTextEditorProvider {
       try {
         const contract = read();
         const inputChanged = watchInputs && (manualTargets ?? configuredTargets(document.uri, contract)).some(t => typeof t.source !== "string" && t.source.toString() === uri.toString());
-        if (inputChanged || baselineReferences(contract).some(ref => vscodeSuiteIO.resolve(document.uri.toString(), ref) === uri.toString())) { scheduler.change(); refreshRevision(); void postState(); }
+        const dependencyRefs = [...baselineReferences(contract), ...linkedTemplateReferences(contract)].map(ref => vscodeSuiteIO.resolve(document.uri.toString(), ref));
+        if (inputChanged || dependencyRefs.includes(uri.toString())) { scheduler.change(); refreshRevision(); void postState(); }
       } catch { scheduler.change(); }
     };
     const dependencyWatchers = new DependencyWatchers(dependencyChange);
@@ -921,13 +933,78 @@ class ContractEditorProvider implements vscode.CustomTextEditorProvider {
           if (value === undefined) return;
           parameters[key] = value;
         }
+        const mode = template.id && template.version
+          ? await vscode.window.showQuickPick(["Link pinned template", "Insert independent rule copies"], {
+              title: template.name,
+              placeHolder: "Linked rules remain pinned and require an explicit reviewed update. Inserted copies remain independent."
+            })
+          : "Insert independent rule copies";
+        if (!mode) return;
         const original = read();
+        if (mode === "Link pinned template") {
+          const id = await vscode.window.showInputBox({
+            title: "Linked-template binding ID",
+            value: template.id,
+            validateInput: value => /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value) && !original.linkedTemplates?.some(binding => binding.id === value)
+              ? undefined : "Use a unique ID containing letters, numbers, dots, underscores or hyphens."
+          });
+          if (!id) return;
+          const ref = relativeTargetPath(document.uri, source);
+          const provisional: LinkedTemplateUse = { id, ref, template: template.id!, version: template.version!, sha256: "0".repeat(64), parameters, snapshot: [] };
+          const draft: CsvContract = { ...original, linkedTemplates: [...(original.linkedTemplates ?? []), provisional] };
+          const proposal = await previewLinkedTemplateUpdate(draft, id, document.uri.toString(), vscodeSuiteIO);
+          const preview = await vscode.workspace.openTextDocument({ language: "yaml", content: serializeContract({ version: 1, schema: original.schema, rules: proposal.proposedUse.snapshot }) });
+          await vscode.window.showTextDocument(preview, { viewColumn: vscode.ViewColumn.Beside });
+          const accepted = await vscode.window.showInformationMessage(
+            `Link ${proposal.proposedUse.template}@${proposal.proposedUse.version} with ${proposal.proposedUse.snapshot.length} reviewed rule(s)?`,
+            { modal: true, detail: `Source: ${proposal.referencedSource}\nSHA-256: ${proposal.proposedSha256}\nNo contract change occurs until you choose Link.` },
+            "Link"
+          );
+          if (accepted !== "Link") return;
+          if (JSON.stringify(read()) !== JSON.stringify(original)) throw new Error("Contract changed while reviewing the linked template.");
+          const checked = await previewLinkedTemplateUpdate(draft, id, document.uri.toString(), vscodeSuiteIO);
+          if (checked.proposedSha256 !== proposal.proposedSha256 || JSON.stringify(checked.proposedUse.snapshot) !== JSON.stringify(proposal.proposedUse.snapshot)) throw new Error("Template changed while reviewing; preview it again.");
+          await write({ ...original, linkedTemplates: [...(original.linkedTemplates ?? []), proposal.proposedUse] });
+          return;
+        }
         const next = insertTemplate(original, template, parameters);
         const preview = await vscode.workspace.openTextDocument({ language: "yaml", content: serializeContract(next) });
         await vscode.window.showTextDocument(preview, { viewColumn: vscode.ViewColumn.Beside });
         if (await vscode.window.showInformationMessage("Insert these reviewed template rules?", { modal: true }, "Insert") !== "Insert") return;
         if (JSON.stringify(read()) !== JSON.stringify(original)) throw new Error("Contract changed while reviewing template.");
         await write(next);
+      } else if (message.type === "updateLinkedTemplate") {
+        const original = read();
+        const uses = original.linkedTemplates ?? [];
+        if (!uses.length) throw new Error("This contract has no linked templates.");
+        const selected = uses.length === 1 ? uses[0] : (await vscode.window.showQuickPick(uses.map(use => ({
+          label: use.id, description: `${use.template}@${use.version}`, detail: use.ref, use
+        })), { title: "Preview linked-template update", placeHolder: "Choose the exact binding to review" }))?.use;
+        if (!selected) return;
+        const version = document.version;
+        const proposal = await previewLinkedTemplateUpdate(original, selected.id, document.uri.toString(), vscodeSuiteIO);
+        if (!proposal.changed) {
+          void vscode.window.showInformationMessage(`Linked-template binding '${selected.id}' is already pinned to the current reviewed rules.`);
+          return;
+        }
+        const before = await vscode.workspace.openTextDocument({ language: "yaml", content: serializeContract({ version: 1, schema: original.schema, rules: selected.snapshot }) });
+        const after = await vscode.workspace.openTextDocument({ language: "yaml", content: serializeContract({ version: 1, schema: original.schema, rules: proposal.proposedUse.snapshot }) });
+        await vscode.commands.executeCommand("vscode.diff", before.uri, after.uri, `Linked-template update: ${selected.id}`);
+        const detail = [
+          `Source: ${proposal.referencedSource}`,
+          `Version: ${proposal.pinnedVersion} -> ${proposal.proposedVersion}`,
+          `SHA-256: ${proposal.pinnedSha256} -> ${proposal.proposedSha256}`,
+          `Rules: ${proposal.added.length} added, ${proposal.removed.length} removed, ${proposal.changedRules.length} changed, ${proposal.unchanged.length} unchanged`,
+          `Added: ${proposal.added.map(item => item.id).join(", ") || "none"}`,
+          `Removed: ${proposal.removed.map(item => item.id).join(", ") || "none"}`,
+          `Changed: ${proposal.changedRules.map(item => item.id).join(", ") || "none"}`,
+          "The contract is not changed until you choose Apply."
+        ].join("\n");
+        if (await vscode.window.showInformationMessage(`Apply the reviewed linked-template update for '${selected.id}'?`, { modal: true, detail }, "Apply") !== "Apply") return;
+        if (document.version !== version || JSON.stringify(read()) !== JSON.stringify(original)) throw new Error("Contract changed during linked-template review; preview again.");
+        const checked = await previewLinkedTemplateUpdate(original, selected.id, document.uri.toString(), vscodeSuiteIO);
+        if (checked.proposedSha256 !== proposal.proposedSha256 || JSON.stringify(checked.proposedUse.snapshot) !== JSON.stringify(proposal.proposedUse.snapshot)) throw new Error("Template changed during linked-template review; preview again.");
+        await write({ ...original, linkedTemplates: uses.map(use => use.id === selected.id ? proposal.proposedUse : use) });
       } else if (message.type === "preflight") {
         if (!this.sqlSchemaReader) throw new Error("SQL preflight requires the desktop extension host.");
         const contract = effective(read());

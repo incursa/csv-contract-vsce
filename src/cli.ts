@@ -461,7 +461,8 @@ async function explainDefinition(args: ParsedArgs): Promise<number> {
   const explanation = {
     suite: suite.id,
     source: suite.source,
-    members: suite.members.map((member) => ({ id: member.id, source: member.source, error: member.error, rulePacks: member.rulePackProvenance ?? [] })),
+    members: suite.members.map((member) => ({ id: member.id, source: member.source, error: member.error,
+      linkedTemplates: member.linkedTemplateProvenance ?? [], rulePacks: member.rulePackProvenance ?? [] })),
     targetPolicy: suite.targetPolicy,
     targetPolicyDiagnostics: suite.targetPolicyDiagnostics ?? []
   };
@@ -470,6 +471,7 @@ async function explainDefinition(args: ParsedArgs): Promise<number> {
     console.log(`${suite.isSuite ? "Suite" : "Definition"} ${suite.id}`);
     for (const member of explanation.members) {
       console.log(`  ${member.error ? "ERROR" : "OK"} ${member.id}: ${member.source}`);
+      for (const template of member.linkedTemplates) console.log(`    template ${template.template}@${template.version} ${template.sha256} (${template.source}; binding ${template.bindingId})`);
       for (const pack of member.rulePacks) console.log(`    ${pack.packId}/${pack.definitionId} ${pack.sha256} (${pack.source})`);
       if (member.error) console.log(`    ${member.error}`);
     }

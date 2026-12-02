@@ -52,8 +52,11 @@ sampled incomplete status, history privacy and target baseline path round trips.
 Actual SQL Server execution of the new queries remains unverified without approval.
 
 [Roadmap status](VALIDATOR-ROADMAP.md) and [workflow documentation](VALIDATOR-WORKFLOWS.md)
-record the remaining boundaries. Linked templates remain optional future work;
-CSV targets share a contract baseline and cross-connection checks are unsupported.
+record the remaining boundaries. Linked templates are limited to verified local
+relative references with exact identity, version, SHA-256, parameters and a
+reviewed rule snapshot. Source drift fails closed, and update application follows
+an explicit Workbench diff and confirmation. CSV targets share a contract baseline
+and cross-connection checks are unsupported.
 ## SQL lifecycle follow-up — 0.15.2
 
 The SQL lifetime fix removes desktop extension-wide pools. Each operation awaits
