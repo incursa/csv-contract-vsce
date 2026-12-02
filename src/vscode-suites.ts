@@ -504,6 +504,11 @@ export const vscodeSuiteIO: SuiteIO = {
     const open = vscode.workspace.textDocuments.find((d) => d.uri.toString() === source);
     return open?.getText() ?? new TextDecoder().decode(await vscode.workspace.fs.readFile(vscode.Uri.parse(source)));
   },
+  readBytes: async (source) => {
+    const open = vscode.workspace.textDocuments.find((d) => d.uri.toString() === source);
+    if (open?.isDirty) throw new Error(`Save ${open.fileName || source} before verifying its exact linked-template bytes.`);
+    return vscode.workspace.fs.readFile(vscode.Uri.parse(source));
+  },
   resolve: (source, ref) => {
     if (/^[A-Za-z]:[\\/]/.test(ref) || ref.startsWith("\\\\")) return vscode.Uri.file(ref).toString();
     if (ref.startsWith("/")) return vscode.Uri.parse(source).with({ path: ref }).toString();

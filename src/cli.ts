@@ -254,7 +254,8 @@ async function generateSql(args: ParsedArgs): Promise<void> {
     generated.warnings.forEach((warning) => console.error("WARNING: " + warning));
     return;
   }
-  const contract = parseContract(await readFile(spec, "utf8"));
+  const contract = suite.members[0].contract;
+  if (!contract) throw new Error(suite.members[0].error ?? "The contract could not be resolved for SQL generation.");
   if (contract.groupTests?.length || contract.orderedRules?.length) throw new Error("Standalone SQL generation cannot include grouped or ordered rules. Run dbtest to execute the complete contract.");
   const targets = resolveSqlServerTargets(contract, false);
   const target = args.table

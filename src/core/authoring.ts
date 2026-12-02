@@ -127,9 +127,9 @@ function validateLinkedTemplateUse(use: LinkedTemplateUse): void {
   if (!Array.isArray(use.snapshot)) throw new Error(`Linked-template binding '${use.id}' requires a reviewed rule snapshot.`);
 }
 
-async function sha256Text(text: string): Promise<string> {
+async function sha256Bytes(bytes: Uint8Array): Promise<string> {
   if (!globalThis.crypto?.subtle) throw new Error("SHA-256 is unavailable in this runtime; linked templates cannot be verified.");
-  const digest = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", new Uint8Array(bytes).buffer);
   return [...new Uint8Array(digest)].map(value => value.toString(16).padStart(2, "0")).join("");
 }
 
@@ -146,8 +146,13 @@ interface ResolvedTemplate {
 }
 
 async function readTemplate(source: string, io: SuiteIO): Promise<ResolvedTemplate["read"]> {
-  const text = await io.read(source);
-  return { source: await io.canonical?.(source) ?? source, text, sha256: await sha256Text(text), template: parseTemplate(text) };
+  if (!io.readBytes) throw new Error("Exact-byte reads are unavailable in this host; linked templates cannot be verified.");
+  const canonicalSource = await io.canonical?.(source) ?? source;
+  const bytes = await io.readBytes(source);
+  let text: string;
+  try { text = new TextDecoder("utf-8", { fatal: true }).decode(bytes); }
+  catch { throw new Error(`Linked template ${canonicalSource} is not valid UTF-8.`); }
+  return { source: canonicalSource, text, sha256: await sha256Bytes(bytes), template: parseTemplate(text) };
 }
 
 async function resolveTemplateUse(containingSource: string, use: LinkedTemplateUse, io: SuiteIO, active: string[], allowRootUpdate = false): Promise<ResolvedTemplate> {

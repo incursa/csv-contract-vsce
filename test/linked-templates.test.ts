@@ -11,11 +11,15 @@ import {
   type LinkedTemplateUse
 } from "../src/core/authoring";
 import { parseContract, serializeContract, validateCsv } from "../src/core/contract";
+import { resolveExecutableContract } from "../src/core/executable-contract";
 import type { CsvContract } from "../src/core/model";
+import { generateSqlServerValidation } from "../src/core/sql-server-generator";
 import { loadSuite, type SuiteIO } from "../src/core/suite";
+import { runCli } from "../src/cli";
 import { combineSuite, fileSuiteIO, splitSuite } from "../src/node/suite-files";
 
 const hash = (text: string): string => createHash("sha256").update(text, "utf8").digest("hex");
+const hashBytes = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
 const required = (linkedTemplates?: LinkedTemplateUse[]): CsvContract => ({
   version: 1,
   ...(linkedTemplates ? { linkedTemplates } : {}),
@@ -52,12 +56,70 @@ test("linked templates resolve the same deterministic contract through CLI and W
   const memory = new Map<string, string>([[source, stringify(contract)], [join(root, use.ref), templateText]]);
   const io: SuiteIO = {
     read: async location => memory.get(location) ?? Promise.reject(new Error(`missing ${location}`)),
+    readBytes: async location => new TextEncoder().encode(memory.get(location) ?? await Promise.reject(new Error(`missing ${location}`))),
     resolve: (containing, ref) => join(containing.slice(0, containing.lastIndexOf("\\") + 1) || root, ref),
     canonical: async location => location.toLocaleLowerCase()
   };
   const workbench = await resolveContractLinkedTemplates(parseContract(memory.get(source)!), source, io);
   assert.deepEqual(workbench.contract, loaded.members[0].contract);
   assert.deepEqual(workbench.provenance, loaded.members[0].linkedTemplateProvenance);
+});
+
+test("linked-template fingerprints cover exact BOM-bearing bytes and reject invalid UTF-8 in every loader", async () => {
+  const root = await mkdtemp(join(tmpdir(), "linked-template-bytes-"));
+  const plainText = template();
+  const plainBytes = new TextEncoder().encode(plainText);
+  const bomBytes = new Uint8Array([0xef, 0xbb, 0xbf, ...plainBytes]);
+  assert.notEqual(hashBytes(plainBytes), hashBytes(bomBytes));
+  const snapshot = [{ id: "ready", expect: { column: "Status", operator: "equals" as const, value: "Ready" } }];
+  const source = join(root, "contract.validation.yaml");
+  const templateSource = join(root, "status.template.yaml");
+  const use: LinkedTemplateUse = { ...binding(plainText, snapshot), sha256: hashBytes(bomBytes) };
+  const contractText = stringify(required([use]));
+  await Promise.all([writeFile(templateSource, bomBytes), writeFile(source, contractText)]);
+
+  const cli = await loadSuite(source, fileSuiteIO);
+  assert.deepEqual(cli.members[0].contract?.rules?.map(rule => rule.id), ["ready"]);
+  assert.equal(cli.members[0].linkedTemplateProvenance?.[0].sha256, hashBytes(bomBytes));
+
+  const bytes = new Map<string, Uint8Array>([[source, new TextEncoder().encode(contractText)], [templateSource, bomBytes]]);
+  const workbenchIO = (): SuiteIO => ({
+    read: async location => new TextDecoder("utf-8", { fatal: true }).decode(bytes.get(location) ?? await Promise.reject(new Error(`missing ${location}`))),
+    readBytes: async location => bytes.get(location) ?? await Promise.reject(new Error(`missing ${location}`)),
+    resolve: (containing, ref) => join(containing.slice(0, containing.lastIndexOf("\\") + 1) || root, ref),
+    canonical: async location => location.toLocaleLowerCase()
+  });
+  const directWorkbench = await resolveExecutableContract(parseContract(contractText), source, workbenchIO());
+  const suiteWorkbench = await loadSuite(source, workbenchIO());
+  assert.deepEqual(directWorkbench.contract, cli.members[0].contract);
+  assert.deepEqual(suiteWorkbench.members[0].contract, cli.members[0].contract);
+  assert.equal(directWorkbench.linkedTemplateProvenance[0].sha256, hashBytes(bomBytes));
+  assert.equal(suiteWorkbench.members[0].linkedTemplateProvenance?.[0].sha256, hashBytes(bomBytes));
+
+  const invalid = new Uint8Array([0xc3, 0x28]);
+  bytes.set(templateSource, invalid);
+  await writeFile(templateSource, invalid);
+  const invalidUse = { ...use, sha256: hashBytes(invalid) };
+  await assert.rejects(() => resolveExecutableContract(required([invalidUse]), source, workbenchIO()), /not valid UTF-8/);
+  await assert.rejects(() => loadSuite(source, fileSuiteIO), /fingerprint mismatch|not valid UTF-8/);
+});
+
+test("linked-template previews recheck raw bytes so semantic-equivalent byte changes cannot pass TOCTOU checks", async () => {
+  const root = await mkdtemp(join(tmpdir(), "linked-template-toctou-"));
+  const source = join(root, "contract.validation.yaml");
+  const templateSource = join(root, "status.template.yaml");
+  const plainText = template();
+  const plain = new TextEncoder().encode(plainText);
+  const bom = new Uint8Array([0xef, 0xbb, 0xbf, ...plain]);
+  const use = binding(plainText, [{ id: "ready", expect: { column: "Status", operator: "equals", value: "Ready" } }]);
+  await writeFile(templateSource, bom);
+  const first = await previewLinkedTemplateUpdate(required([use]), "status", source, fileSuiteIO);
+  assert.equal(first.proposedSha256, hashBytes(bom));
+  assert.deepEqual(first.proposedUse.snapshot, use.snapshot);
+  await writeFile(templateSource, plain);
+  const rechecked = await previewLinkedTemplateUpdate(required([use]), "status", source, fileSuiteIO);
+  assert.equal(rechecked.proposedSha256, hashBytes(plain));
+  assert.notEqual(rechecked.proposedSha256, first.proposedSha256);
 });
 
 test("linked templates fail closed for missing, remote, changed, incompatible, unpinned and edited snapshots", async () => {
@@ -78,6 +140,79 @@ test("linked templates fail closed for missing, remote, changed, incompatible, u
 
   await writeFile(join(root, use.ref), template("1.0.1"));
   await assert.rejects(() => resolveContractLinkedTemplates(required([use]), source, fileSuiteIO), /version mismatch|fingerprint mismatch/);
+});
+
+test("CLI SQL generation and direct CSV or SQL execution use the same fully resolved linked rules", async () => {
+  const root = await mkdtemp(join(tmpdir(), "linked-template-hosts-"));
+  const templateText = template();
+  const snapshot = [{ id: "ready", expect: { column: "Status", operator: "equals" as const, value: "Ready" } }];
+  const contract: CsvContract = {
+    ...required([binding(templateText, snapshot)]),
+    sqlServer: { schema: "dbo", table: "Input" }
+  };
+  const source = join(root, "contract.validation.yaml");
+  const output = join(root, "contract.validation.sql");
+  await Promise.all([
+    writeFile(join(root, "status.template.yaml"), templateText),
+    writeFile(source, stringify(contract))
+  ]);
+
+  assert.equal(await runCli(["sql", "--spec", source, "--out", output]), 0);
+  const generatedByCli = await readFile(output, "utf8");
+  assert.match(generatedByCli, /ready/i);
+
+  const executable = await resolveExecutableContract(contract, source, fileSuiteIO);
+  const csvResult = validateCsv(executable.contract, "Id,Status\n1,Held\n");
+  assert.equal(csvResult.valid, false);
+  assert(csvResult.issues.some(issue => issue.testId === "ready"));
+  const generatedDirectly = generateSqlServerValidation(executable.contract);
+  assert(generatedDirectly.rules.some(rule => rule.id === "ready"));
+  assert.throws(() => validateCsv(contract, "Id,Status\n1,Held\n"), {
+    message: "Contract rule packs and linked templates must be resolved before validation, including nested group contracts."
+  });
+  assert.throws(() => generateSqlServerValidation(contract), {
+    message: "Contract linked templates must be resolved before SQL generation."
+  });
+  const nestedRaw: CsvContract = {
+    ...contract,
+    linkedTemplates: undefined,
+    groupTests: [{ id: "nested", groupBy: ["Id"], contract: required([binding(templateText, snapshot)]) }]
+  };
+  assert.throws(() => generateSqlServerValidation(nestedRaw), /linked templates must be resolved/i);
+
+  const mismatched = { ...contract, linkedTemplates: [{ ...contract.linkedTemplates![0], sha256: "0".repeat(64) }] };
+  await assert.rejects(() => resolveExecutableContract(mismatched, source, fileSuiteIO), /fingerprint mismatch/);
+});
+
+test("workspace-style loading resolves linked rules and group children recursively, failing closed on child references", async () => {
+  const root = await mkdtemp(join(tmpdir(), "linked-template-groups-"));
+  const templateText = template();
+  const snapshot = [{ id: "ready", expect: { column: "Status", operator: "equals" as const, value: "Ready" } }];
+  const child: CsvContract = required([{ ...binding(templateText, snapshot), ref: "status.template.yaml" }]);
+  const parent: CsvContract = {
+    version: 1,
+    schema: { columns: { Id: { presence: "required" }, Status: { presence: "required" } } },
+    groupTests: [{ id: "by-id", groupBy: ["Id"], ref: "child.validation.yaml" }]
+  };
+  const source = join(root, "parent.validation.yaml");
+  const childSource = join(root, "child.validation.yaml");
+  await Promise.all([
+    writeFile(source, stringify(parent)),
+    writeFile(childSource, stringify(child)),
+    writeFile(join(root, "status.template.yaml"), templateText)
+  ]);
+
+  const loaded = await loadSuite(source, fileSuiteIO);
+  assert.equal(loaded.members[0].error, undefined);
+  assert.deepEqual(loaded.members[0].contract?.groupTests?.[0].resolvedContract?.rules?.map(rule => rule.id), ["ready"]);
+  assert.equal(loaded.members[0].linkedTemplateProvenance?.[0].source,
+    process.platform === "win32" ? join(root, "status.template.yaml").toLowerCase() : join(root, "status.template.yaml"));
+  const result = validateCsv(loaded.members[0].contract!, "Id,Status\n1,Held\n");
+  assert.equal(result.valid, false);
+  assert(result.issues.some(issue => issue.testId === "by-id/ready"));
+
+  await writeFile(childSource, stringify({ ...child, linkedTemplates: [{ ...child.linkedTemplates![0], ref: "missing.template.yaml" }] }));
+  await assert.rejects(() => loadSuite(source, fileSuiteIO), /ENOENT|cannot find/i);
 });
 
 test("linked-template preview reports ordered add, remove and change evidence without mutating the binding", async () => {
@@ -135,6 +270,15 @@ test("nested linked-template cycles are rejected before any rules can execute", 
 test("legacy contracts and copy-only templates remain backward compatible", async () => {
   const contract = parseContract("version: 1\nschema:\n  columns:\n    Id: { presence: required }\n");
   assert.equal(contract.linkedTemplates, undefined);
+  assert.equal(validateCsv(contract, "Id\n1\n").valid, true);
+  const source = "memory/legacy.validation.yaml";
+  const legacyIO: SuiteIO = {
+    read: async location => location === source ? serializeContract(contract) : Promise.reject(new Error(`missing ${location}`)),
+    resolve: (_containing, ref) => ref
+  };
+  const loaded = await loadSuite(source, legacyIO);
+  assert.equal(loaded.members[0].error, undefined);
+  assert.equal(validateCsv(loaded.members[0].contract!, "Id\n1\n").valid, true);
   const text = await readFile(join(process.cwd(), "docs", "VALIDATOR-WORKFLOWS.md"), "utf8");
   assert.match(text, /templateVersion: 1/);
 });

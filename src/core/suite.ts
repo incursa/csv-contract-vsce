@@ -4,16 +4,16 @@ import { resolveEvaluation } from "./evaluation";
 import { planCrossCheck, type CrossCheck, type CrossExecutor } from "./cross-checks";
 import { isScalar, parseDocument, stringify, visit } from "yaml";
 import { parseContract } from "./contract";
-import { resolveGroupContracts } from "./group-contracts";
 import type { CsvContract, CsvTarget, SqlServerIntegratedConnection, ValidationResult } from "./model";
 import type { ResolvedSqlServerTarget } from "./sql-server-targets";
 import { generateSqlServerValidation } from "./sql-server-generator";
 import { applySuiteTargetPolicy, diagnoseSuiteTargetPolicy, resolveSuiteSqlServerTargets, type SuiteTargetEnabledSource, type SuiteTargetOverride, type SuiteTargetPolicy, type SuiteTargetPolicyDiagnostic } from "./suite-target-policy";
 import Ajv from "ajv/dist/2020";
 import contractSchema from "../../schemas/csvtest.schema.json";
-import { resolveContractRulePacks, type RulePackProvenance } from "./rule-packs";
+import type { RulePackProvenance } from "./rule-packs";
 import { contractForTarget, validateRuleTargetSelectors } from "./target-scoping";
-import { resolveContractLinkedTemplates, type LinkedTemplateProvenance } from "./authoring";
+import type { LinkedTemplateProvenance } from "./authoring";
+import { resolveExecutableContract } from "./executable-contract";
 
 const validateContractShape = new Ajv({ strict: false, allErrors: true, validateFormats: false }).compile(contractSchema);
 
@@ -36,6 +36,8 @@ export interface ContractSuite {
 export interface SuiteTargetMatrixEntry { id: string; name?: string; target: string }
 export interface SuiteIO {
   read(location: string): Promise<string>;
+  /** Exact stored bytes. Required for integrity-pinned linked templates. */
+  readBytes?(location: string): Promise<Uint8Array>;
   resolve(containing: string, reference: string): string;
   canonical?(location: string): Promise<string>;
 }
@@ -281,14 +283,13 @@ export async function loadSuite(source: string, io: SuiteIO, ancestors: string[]
   if (ancestors.includes(canonical)) throw new Error(`Reference cycle: ${[...ancestors, canonical].join(" -> ")}`);
   const text = await io.read(source);
   if (!isSuiteText(text)) {
-    const templates = await resolveContractLinkedTemplates(parseContract(text), source, io);
-    const packs = await resolveContractRulePacks(templates.contract, source, io);
-    const resolvedContract = await resolveGroupContracts(packs.contract, source, io);
+    const resolved = await resolveExecutableContract(parseContract(text), source, io);
+    const resolvedContract = resolved.contract;
     validateRuleTargetSelectors(resolvedContract);
     resolveSuiteSqlServerTargets(resolvedContract, undefined, [], false);
     return { id: source, source, isSuite: false, members: [{ id: source, source,
-      contract: resolvedContract, ...(packs.provenance.length ? { rulePackProvenance: packs.provenance } : {}),
-      ...(templates.provenance.length ? { linkedTemplateProvenance: templates.provenance } : {}) }] };
+      contract: resolvedContract, ...(resolved.rulePackProvenance.length ? { rulePackProvenance: resolved.rulePackProvenance } : {}),
+      ...(resolved.linkedTemplateProvenance.length ? { linkedTemplateProvenance: resolved.linkedTemplateProvenance } : {}) }] };
   }
   const suite = parseSuite(text);
   const members: LoadedMember[] = [];
@@ -323,11 +324,10 @@ export async function loadSuite(source: string, io: SuiteIO, ancestors: string[]
         resolvedContract = effectiveContract(contract, suite.defaults);
         if (contract.groupTests) resolvedContract.groupTests = contract.groupTests;
       } else {
-        const templates = await resolveContractLinkedTemplates(effectiveContract(contract, suite.defaults), location, io);
-        const packs = await resolveContractRulePacks(templates.contract, location, io);
-        resolvedContract = await resolveGroupContracts(packs.contract, location, io);
-        rulePackProvenance = packs.provenance;
-        linkedTemplateProvenance = templates.provenance;
+        const resolved = await resolveExecutableContract(effectiveContract(contract, suite.defaults), location, io);
+        resolvedContract = resolved.contract;
+        rulePackProvenance = resolved.rulePackProvenance;
+        linkedTemplateProvenance = resolved.linkedTemplateProvenance;
       }
       // Validate target identities and override references while retaining the unmodified child definition.
       validateRuleTargetSelectors(resolvedContract);

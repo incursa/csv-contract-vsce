@@ -3,16 +3,15 @@ import { DependencyWatchers } from "./vscode-dependencies";
 import type { CrossExecutor } from "./core/cross-checks";
 import {
   insertTemplate,
-  linkedTemplateReferences,
   parseTemplate,
   previewLinkedTemplateUpdate,
-  resolveContractLinkedTemplates,
   type LinkedTemplateUse
 } from "./core/authoring";
 import { manageHistory } from "./vscode-history";
 import { filterResultRuns } from "./results-view";
 import { errorDetails } from "./core/error-details";
 import { effectiveContract, parseSuite, runSuite, type SuiteRun } from "./core/suite";
+import { resolveExecutableContract } from "./core/executable-contract";
 import { editBaseline, type SqlSchemaReader } from "./vscode-baselines";
 import { preflight } from "./core/preflight";
 import { previewContract, type PreviewOptions } from "./core/preview";
@@ -219,7 +218,7 @@ async function generateSqlServerScript(requestedUri?: vscode.Uri): Promise<void>
   try {
     const text = new TextDecoder().decode(await vscode.workspace.fs.readFile(specUri));
     if (isSuiteText(text)) { await showSuiteSql(specUri); return; }
-    const contract = parseContract(text);
+    const contract = (await resolveExecutableContract(parseContract(text), specUri.toString(), vscodeSuiteIO)).contract;
     const sqlTargets = resolveSqlServerTargets(contract, false);
     const target = sqlTargets.length === 1 ? sqlTargets[0] : (await vscode.window.showQuickPick(
       sqlTargets.map((candidate) => ({
@@ -280,7 +279,8 @@ async function runContract(output: vscode.OutputChannel, sqlServerRunner?: Deskt
   if (!specUri) return;
   const text = new TextDecoder().decode(await vscode.workspace.fs.readFile(specUri));
   if (isSuiteText(text) && context) { await showSuiteRun(context, specUri, sqlServerRunner, crossExecutor); return; }
-  const contract = await resolveBaseline(parseContract(text), specUri.toString(), vscodeSuiteIO);
+  const executable = await resolveExecutableContract(parseContract(text), specUri.toString(), vscodeSuiteIO);
+  const contract = await resolveBaseline(executable.contract, specUri.toString(), vscodeSuiteIO);
   let targets = configuredTargets(specUri, contract);
   const sqlTargets = resolveSqlServerTargets(contract, false).filter(hasSqlServerConnection);
   if (targets.length === 0 && sqlTargets.length === 0) {
@@ -528,10 +528,11 @@ class ContractEditorProvider implements vscode.CustomTextEditorProvider {
     let watchInputs = false;
     let consecutiveErrors = 0;
     let rerunRevision = 0;
+    let dependencies = new Set([document.uri.toString(), ...(suiteContext ? [suiteContext.uri.toString()] : [])]);
     const partialRunKeys = new Set<string>();
     const scheduler = new LiveTests<{ contract: CsvContract; preview?: string; targets?: ResolvedTarget[]; sqlTargets?: ResolvedSqlServerTarget[] }, SuiteRun[]>(async (draft, signal) => {
-      const templates = await resolveContractLinkedTemplates(draft.contract, document.uri.toString(), vscodeSuiteIO);
-      let contract = await resolveBaseline(templates.contract, document.uri.toString(), vscodeSuiteIO);
+      const executable = await resolveExecutableContract(draft.contract, document.uri.toString(), vscodeSuiteIO);
+      let contract = await resolveBaseline(executable.contract, document.uri.toString(), vscodeSuiteIO);
       let files = draft.targets ?? configuredTargets(document.uri, contract);
       let sqlTargets = draft.sqlTargets ?? resolveSqlServerTargets(contract, false);
       let preview: PreviewOptions | undefined;
@@ -620,13 +621,14 @@ class ContractEditorProvider implements vscode.CustomTextEditorProvider {
         const contract = read();
         const savedTargets = configuredTargets(document.uri, contract);
         const activeTargets = manualTargets ?? savedTargets;
-        const dependencies = [document.uri.toString(), ...(suiteContext ? [suiteContext.uri.toString()] : [])];
-        const templates = await resolveContractLinkedTemplates(effective(contract), document.uri.toString(), vscodeSuiteIO);
-        dependencies.push(...baselineReferences(contract).map(ref => vscodeSuiteIO.resolve(document.uri.toString(), ref)));
-        dependencies.push(...templates.provenance.map(item => item.source));
-        if (watchInputs) dependencies.push(...activeTargets.filter(t => typeof t.source !== "string").map(t => t.source.toString()));
+        const nextDependencies = [document.uri.toString(), ...(suiteContext ? [suiteContext.uri.toString()] : [])];
+        const executable = await resolveExecutableContract(effective(contract), document.uri.toString(), vscodeSuiteIO);
+        nextDependencies.push(...baselineReferences(contract).map(ref => vscodeSuiteIO.resolve(document.uri.toString(), ref)));
+        nextDependencies.push(...executable.linkedTemplateProvenance.map(item => item.source));
+        if (watchInputs) nextDependencies.push(...activeTargets.filter(t => typeof t.source !== "string").map(t => t.source.toString()));
+        dependencies = new Set(nextDependencies);
         dependencyWatchers.set(dependencies);
-        const effectiveValue = templates.contract;
+        const effectiveValue = executable.contract;
         const sqlTargets = resolveSqlServerTargets(effectiveValue, false);
         const declaredSqlTargets = effectiveValue.sqlServer?.targets?.length ? effectiveValue.sqlServer.targets
           : effectiveValue.sqlServer?.schema && effectiveValue.sqlServer.table ? [{ ...effectiveValue.sqlServer, schema: effectiveValue.sqlServer.schema, table: effectiveValue.sqlServer.table }] : [];
@@ -636,7 +638,7 @@ class ContractEditorProvider implements vscode.CustomTextEditorProvider {
           resultColorMode: vscode.workspace.getConfiguration("csvContract").get<ResultColorMode>("resultColorMode", "binary"),
           documentVersion: document.version, dirty: document.isDirty,
           contract,
-          linkedTemplateProvenance: templates.provenance,
+          linkedTemplateProvenance: executable.linkedTemplateProvenance,
           contractName: vscode.workspace.asRelativePath(document.uri, false) + (memberId ? ` / ${memberId} (inline; saved in suite)` : ""),
           targetNames: [...activeTargets.map((target) => target.label), ...sqlTargets.map(sqlServerTargetLabel)],
           connectionOverview: declaredSqlTargets.map((target, index) => {
@@ -660,11 +662,11 @@ class ContractEditorProvider implements vscode.CustomTextEditorProvider {
     });
     const watcher = vscode.workspace.createFileSystemWatcher("**/*");
     const dependencyChange = (uri: vscode.Uri): void => {
+      if (uri.toString() === document.uri.toString() || uri.toString() === suiteContext?.uri.toString()) return;
       try {
         const contract = read();
         const inputChanged = watchInputs && (manualTargets ?? configuredTargets(document.uri, contract)).some(t => typeof t.source !== "string" && t.source.toString() === uri.toString());
-        const dependencyRefs = [...baselineReferences(contract), ...linkedTemplateReferences(contract)].map(ref => vscodeSuiteIO.resolve(document.uri.toString(), ref));
-        if (inputChanged || dependencyRefs.includes(uri.toString())) { scheduler.change(); refreshRevision(); void postState(); }
+        if (inputChanged || dependencies.has(uri.toString())) { scheduler.change(); refreshRevision(); void postState(); }
       } catch { scheduler.change(); }
     };
     const dependencyWatchers = new DependencyWatchers(dependencyChange);
@@ -911,7 +913,7 @@ class ContractEditorProvider implements vscode.CustomTextEditorProvider {
       } else if (message.type === "openYaml") {
         await vscode.commands.executeCommand("vscode.openWith", document.uri, "default");
       } else if (message.type === "generateSqlServerValidation") {
-        const contract = effective(read());
+        const contract = (await resolveExecutableContract(effective(read()), document.uri.toString(), vscodeSuiteIO)).contract;
         const targets = resolveSqlServerTargets(contract, false);
         const chosen = await vscode.window.showQuickPick(targets.map(target => ({ label: sqlServerTargetLabel(target), target })), { title: "Generate SQL from current draft" });
         if (chosen) {

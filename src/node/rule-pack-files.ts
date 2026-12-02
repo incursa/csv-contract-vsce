@@ -3,12 +3,11 @@ import { readFile, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { parseDocument, stringify } from "yaml";
 import { parseContract } from "../core/contract";
-import { resolveGroupContracts } from "../core/group-contracts";
+import { resolveExecutableContract } from "../core/executable-contract";
 import type { SuiteIO } from "../core/suite";
 import {
   compareResolvedRulePackChecks,
   parseRulePack,
-  resolveContractRulePacks,
   resolveRulePackDefinition,
   validateLocalRef,
   type RulePackCheckDiff,
@@ -40,6 +39,11 @@ function validationSuiteIO(workspaceRoot?: string): SuiteIO {
       const actual = await realpath(resolve(location));
       if (rootPromise && !contained(await rootPromise, actual)) throw new Error(`Validation dependency escapes the configured workspace: ${location}.`);
       return readFile(actual, "utf8");
+    },
+    async readBytes(location) {
+      const actual = await realpath(resolve(location));
+      if (rootPromise && !contained(await rootPromise, actual)) throw new Error(`Validation dependency escapes the configured workspace: ${location}.`);
+      return new Uint8Array(await readFile(actual));
     },
     resolve(containing, reference) {
       validateLocalRef(reference);
@@ -235,9 +239,8 @@ async function validateProposedConsumer(documentText: string, owner: RulePackBin
   const rawContract = contractPath.length ? document.getIn(contractPath) : document.toJS();
   const contract = parseContract(stringify(rawContract));
   const io = validationSuiteIO(workspaceRoot);
-  const packed = await resolveContractRulePacks(contract, owner.source, io);
-  await resolveGroupContracts(packed.contract, owner.source, io);
-  return packed.provenance;
+  const executable = await resolveExecutableContract(contract, owner.source, io);
+  return executable.rulePackProvenance;
 }
 
 export async function previewRulePackUpdate(documentSource: string, documentText: string,

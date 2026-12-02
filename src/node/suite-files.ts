@@ -8,6 +8,7 @@ import type { CsvContract } from "../core/model";
 
 export const fileSuiteIO: SuiteIO = {
   read: (path) => readFile(path, "utf8"),
+  readBytes: async (path) => new Uint8Array(await readFile(path)),
   resolve: (containing, ref) => resolve(dirname(containing), ref),
   canonical: async (path) => { const actual = await realpath(path); return process.platform === "win32" ? actual.toLowerCase() : actual; }
 };
@@ -80,6 +81,9 @@ function virtualSuiteIO(files: { path: string; text: string }[]): SuiteIO {
   const virtual = new Map(files.map((file) => [key(file.path), file.text]));
   return {
     read: (path) => virtual.has(key(path)) ? Promise.resolve(virtual.get(key(path))!) : fileSuiteIO.read(path),
+    readBytes: (path) => virtual.has(key(path))
+      ? Promise.resolve(new TextEncoder().encode(virtual.get(key(path))!))
+      : fileSuiteIO.readBytes!(path),
     resolve: fileSuiteIO.resolve,
     canonical: (path) => virtual.has(key(path)) ? Promise.resolve(key(path)) : fileSuiteIO.canonical!(path)
   };

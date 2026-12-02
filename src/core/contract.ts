@@ -157,14 +157,14 @@ function isNull(value: string, options: Required<CsvOptions>): boolean {
 
 export function validateCsv(contract: CsvContract, csvText: string, nativeDates?: Record<string, (string | undefined)[]>, evaluatedAt = new Date().toISOString(), preview?: PreviewOptions): ValidationResult {
   if (preview) validatePreviewOptions(preview);
-  const unresolvedRulePacks = (current: CsvContract, seen = new Set<CsvContract>()): boolean => {
+  const unresolvedDependencies = (current: CsvContract, seen = new Set<CsvContract>()): boolean => {
     if (seen.has(current)) return false;
     seen.add(current);
-    if (current.rulePacks?.length) return true;
-    return (current.groupTests ?? []).some(group => group.contract && unresolvedRulePacks(group.contract, seen) ||
-      group.resolvedContract && unresolvedRulePacks(group.resolvedContract, seen));
+    if (current.rulePacks?.length || current.linkedTemplates?.length) return true;
+    return (current.groupTests ?? []).some(group => group.contract && unresolvedDependencies(group.contract, seen) ||
+      group.resolvedContract && unresolvedDependencies(group.resolvedContract, seen));
   };
-  if (unresolvedRulePacks(contract)) throw new Error("Contract rule packs must be resolved before validation, including nested group contracts.");
+  if (unresolvedDependencies(contract)) throw new Error("Contract rule packs and linked templates must be resolved before validation, including nested group contracts.");
   validateContractSemantics(contract);
   return { ...validateCsvResolved(resolveEvaluation(contract, evaluatedAt), csvText, nativeDates, preview), evaluatedAt,
     ...(preview ? { preview: { ...preview, scope: preview.rowLimit === undefined ? "complete" as const : "sample" as const } } : {}) };
