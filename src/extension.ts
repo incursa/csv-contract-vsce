@@ -49,6 +49,7 @@ import { createValidationReviewPackage, parseValidationReviewPackage, VALIDATION
 import { renderValidationReportHtml } from "./validation-report";
 import { registerReviewPackageCommands } from "./vscode-review-packages";
 import { hasCompleteReviewDefinition, reviewDefinitionText } from "./core/review-provenance";
+import { packageDefinitionProvenance } from "./core/package-manifest";
 import { isValidationContractPath, isValidationDefinitionPath, isValidationSuitePath, validationDefinitionPattern } from "./core/validation-files";
 
 const viewType = "csv-contract-vsce.contractEditor";
@@ -527,6 +528,7 @@ class ContractEditorProvider implements vscode.CustomTextEditorProvider {
     let stale = false;
     let runNotice = "";
     let resultsSource: "run" | "imported" = "run";
+    let importedDefinitionFingerprint: string | null | undefined;
     let importedResultsName = "";
     let previewRule: string | undefined;
     let completedRuns = 0;
@@ -602,7 +604,7 @@ class ContractEditorProvider implements vscode.CustomTextEditorProvider {
         });
         return report.runs.map((run, index) => ({ ...run, target: labels[index] ?? run.table ?? files[Number(run.target)]?.label ?? run.target }));
       } finally { await panel.webview.postMessage({ type: "runState", running: false }); }
-    }, (runs, key) => { completedRuns++; stale = false; resultsSource = "run"; importedResultsName = "";
+    }, (runs, key) => { completedRuns++; stale = false; resultsSource = "run"; importedDefinitionFingerprint = undefined; importedResultsName = "";
       const completed = runs.map(r => ({ ...r, target: r.target ?? r.member }));
       if (partialRunKeys.delete(key)) {
         const replacements = new Map(completed.map(run => [run.target, run]));
@@ -778,8 +780,11 @@ class ContractEditorProvider implements vscode.CustomTextEditorProvider {
         const packageRuns = exportRuns.map(run => ({ ...run, workId: run.workId ?? `${source}::${run.target}`, evaluatedAt: run.evaluatedAt ?? run.result?.evaluatedAt,
           scope: run.scope ?? (stale ? "stale-definition" : run.result?.preview?.scope === "sample" ? "sample" : "complete"), spec: run.spec ?? source }));
         const selectedScope = isExcel || isReview ? "all" : JSON.stringify({ filter: message.filter ?? "", selectedIssues: [...(message.selectedIssues ?? [])].sort() });
-        const manifestOptions = { kind: "contract" as const, identity: source, definition: read(), toolVersion, selectedScope, sourceLabels: [source], evidenceMode: "detail" as const };
         const completeDefinition = !stale && resultsSource !== "imported" && hasCompleteReviewDefinition(read());
+        const definitionState = resultsSource === "imported" ? "imported" as const : stale ? "stale" as const : "current" as const;
+        const definitionProvenance = packageDefinitionProvenance(definitionState,
+          completeDefinition ? reviewDefinitionText(read()) : undefined, importedDefinitionFingerprint);
+        const manifestOptions = { kind: "contract" as const, identity: source, ...definitionProvenance, toolVersion, selectedScope, sourceLabels: [source], evidenceMode: "detail" as const };
         const review = isReview ? createValidationReviewPackage({
           source,
           toolVersion,
@@ -796,7 +801,7 @@ class ContractEditorProvider implements vscode.CustomTextEditorProvider {
           : undefined;
         if (isExcel) await exportValidationWorkbook(outputUri, packageRuns, {
           title: `${contractFilename} validation results`, testLabel: contractFilename, checkCatalog: () => contractCheckCatalog(read()),
-          packageKind: "contract", packageIdentity: source, definition: read(), toolVersion, selectedScope, sourceLabels: [source]
+          packageKind: "contract", packageIdentity: source, ...definitionProvenance, toolVersion, selectedScope, sourceLabels: [source]
         }, format.excelMode!);
         else await vscode.workspace.fs.writeFile(outputUri, new TextEncoder().encode(content!));
         const totalIssueCount = latestRuns.reduce((total, run) => total + (run.result?.issueCount ?? 0), 0);
@@ -821,8 +826,8 @@ class ContractEditorProvider implements vscode.CustomTextEditorProvider {
         const savedValue: unknown = JSON.parse(savedText);
         const review = savedValue && typeof savedValue === "object" && "schema" in savedValue && savedValue.schema === VALIDATION_REVIEW_PACKAGE_SCHEMA
           ? parseValidationReviewPackage(savedText) : undefined;
-        const imported = review ? { contract: review.source.reference, exportedAt: review.identity.createdAt, runs: review.targets }
-          : parseValidationRunExport(savedText);
+        const legacy = review ? undefined : parseValidationRunExport(savedText);
+        const imported = review ? { contract: review.source.reference, exportedAt: review.identity.createdAt, runs: review.targets } : legacy!;
         const expected = vscode.workspace.asRelativePath(document.uri, false).replaceAll("\\", "/");
         const declared = imported.contract.replaceAll("\\", "/");
         if (declared !== expected) {
@@ -832,6 +837,10 @@ class ContractEditorProvider implements vscode.CustomTextEditorProvider {
           spec: "spec" in run ? run.spec : undefined,
           target: run.target, result: run.result, status: run.status, error: run.error }));
         resultsSource = "imported";
+        if (review) {
+          const fingerprints = [...new Set(review.targets.flatMap(target => target.definitionFingerprints))];
+          importedDefinitionFingerprint = fingerprints.length === 1 ? fingerprints[0] : null;
+        } else importedDefinitionFingerprint = legacy!.manifest.identity.definitionFingerprint;
         importedResultsName = selected[0].path.split("/").at(-1) ?? "results.json";
         stale = false;
         const exported = imported.exportedAt && Number.isFinite(Date.parse(imported.exportedAt))

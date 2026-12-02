@@ -101,9 +101,11 @@ test("results import upgrades legacy manifest-free JSON and rejects invalid supp
   const upgraded = parseValidationRunExport(JSON.stringify(legacy));
   assert.equal(upgraded.manifest.schema, "incursa.validation-package-manifest/v1");
   assert.equal(upgraded.manifest.tool.version, "unknown");
+  assert.equal(upgraded.manifest.identity.definitionFingerprint, null);
+  assert.equal(upgraded.manifest.evidence.complete, false);
 
   const invalid = createValidationRunExport("contracts/customers.csvtest.yaml", runs);
-  invalid.manifest.evidence.complete = false;
+  invalid.manifest.evidence.complete = true;
   assert.throws(() => parseValidationRunExport(JSON.stringify(invalid)), /completeness is inconsistent/);
   const mismatched = createValidationRunExport("contracts/customers.csvtest.yaml", runs);
   mismatched.manifest.targets[0].id = "other.csv";

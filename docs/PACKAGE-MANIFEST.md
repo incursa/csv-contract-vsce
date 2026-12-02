@@ -17,6 +17,14 @@ same completed run retains its ordering, run identity, target identities, and
 fingerprint; export timestamps outside the manifest may vary. A definition
 fingerprint is a content identity, not an authenticity signature.
 
+The definition fingerprint is `null` when the completed run did not retain an
+authoritative definition snapshot or fingerprint. This includes legacy imports
+without provenance and stale results after an editor definition changes. A
+preserved run-time definition snapshot or validated imported fingerprint may be
+retained instead. An unavailable fingerprint makes `evidence.complete` false
+and adds a fixed notice; the exporter never substitutes the current editor
+definition for the definition that produced the run.
+
 The manifest never stores a connection object, connection string, credential,
 token, password, or secret. Source and target labels are sanitized before they
 enter the manifest. A fingerprint may bind a package to an effective definition,

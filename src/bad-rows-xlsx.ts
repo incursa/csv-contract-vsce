@@ -41,11 +41,12 @@ export interface BadRowsWorkbookOptions {
   packageKind?: ValidationPackageKind;
   packageIdentity?: string;
   definition?: unknown;
-  definitionFingerprint?: string;
+  definitionFingerprint?: string | null;
   toolVersion?: string;
   selectedScope?: string | string[];
   sourceLabels?: string[];
   evidenceMode?: "aggregate-only" | "detail";
+  notices?: string[];
 }
 export type BadRowsOptions = BadRowsWorkbookOptions;
 
@@ -512,7 +513,7 @@ function workbookSheets(runs: BadRowsRun[], options: BadRowsWorkbookOptions): Sh
   const manifest = options.manifest ?? createPackageManifest(options.packageIdentity ?? options.title, runs, {
     kind: options.packageKind, identity: options.packageIdentity ?? options.title, definition: options.definition,
     definitionFingerprint: options.definitionFingerprint, toolVersion: options.toolVersion, selectedScope: options.selectedScope,
-    sourceLabels: options.sourceLabels, evidenceMode: options.evidenceMode
+    sourceLabels: options.sourceLabels, evidenceMode: options.evidenceMode, notices: options.notices
   });
   const used = new Set<string>();
   const readmeName = safeSheetName("Read Me", used);
@@ -580,7 +581,7 @@ function workbookSheets(runs: BadRowsRun[], options: BadRowsWorkbookOptions): Sh
   const readmeRows: Array<Array<EvidenceValue | undefined>> = [
     ["Workbook", options.title], ["Exported UTC", new Date().toISOString()], ["Target results", runs.length], ["Targets with bad rows", targetSheets.length], ["Retained bad rows", badRowCount], ["Retained failing groups", retainedGroupCount],
     ["Manifest schema", manifest.schema], ["Package schema version", manifest.packageSchemaVersion], ["Tool", `${manifest.tool.name} ${manifest.tool.version}`],
-    ["Package identity", `${manifest.identity.kind}: ${manifest.identity.id}`], ["Definition fingerprint", manifest.identity.definitionFingerprint], ["Run identity", manifest.run.id],
+    ["Package identity", `${manifest.identity.kind}: ${manifest.identity.id}`], ["Definition fingerprint", manifest.identity.definitionFingerprint ?? "unavailable"], ["Run identity", manifest.run.id],
     ["Evaluation time", manifest.run.evaluatedAt ?? "not supplied"], ["Selected scope", JSON.stringify(manifest.selectedScope)], ["Source labels", JSON.stringify(manifest.sourceLabels)],
     ["Targets", JSON.stringify(manifest.targets)], ["Evidence mode", manifest.evidence.mode], ["Evidence retention", JSON.stringify(manifest.evidence.retention)],
     ["Sampled", manifest.evidence.sampled], ["Truncated", manifest.evidence.truncated], ["Evaluation complete", manifest.evidence.evaluationComplete],

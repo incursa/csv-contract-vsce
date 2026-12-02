@@ -15,7 +15,7 @@ import { resolveSqlServerTargets } from "./core/sql-server-targets";
 import { parseCsv, validateCsv } from "./core/contract";
 import { renderSuiteWorkbench, type SuiteMemberProgress, type SuiteRunProgress, type SuiteTargetProgress } from "./suite-workbench";
 import { suiteErrorsCsv, updateSuiteConnection, updateSuiteEnvironmentPolicy, updateSuiteTargetOverride } from "./suite-actions";
-import { createPackageManifest, type PackageManifestOptions } from "./core/package-manifest";
+import { createPackageManifest, packageDefinitionProvenance, type PackageManifestOptions } from "./core/package-manifest";
 import { contractCheckCatalog } from "./bad-rows-xlsx";
 import { confirmWorkbookEvidenceMode, exportValidationWorkbook } from "./vscode-workbook-export";
 import { hasCompleteReviewDefinition, reviewDefinitionText } from "./core/review-provenance";
@@ -450,7 +450,9 @@ export async function resolveSuiteEditor(document: vscode.TextDocument, panel: v
           if (!destination) return;
           const toolVersion = String(context?.extension.packageJSON.version ?? "unknown");
           const sourceLabels = [document.uri.toString(), ...(currentSuite?.members.map(member => member.source) ?? [])];
-          const detailManifestOptions: PackageManifestOptions = { kind: "suite", identity: snapshot.suite, definition: currentSuite ?? document.getText(), toolVersion,
+          const definitionProvenance = packageDefinitionProvenance(stale ? "stale" : "current",
+            reportDefinitions ?? (!stale ? currentSuite ?? document.getText() : undefined));
+          const detailManifestOptions: PackageManifestOptions = { kind: "suite", identity: snapshot.suite, ...definitionProvenance, toolVersion,
             selectedScope: JSON.stringify({ members: message.memberIds ? [...message.memberIds].sort() : "all", filter: message.resultFilter ?? "", selectedIssues: [...(message.selectedIssues ?? [])].sort() }),
             sourceLabels, evidenceMode: "detail" };
           const content = format.startsWith("HTML review") ? renderValidationReportHtml(review!) : format.startsWith("Review package") ? JSON.stringify(review, null, 2) + "\n" :
@@ -463,7 +465,7 @@ export async function resolveSuiteEditor(document: vscode.TextDocument, panel: v
               }
               const member = currentSuite?.members.find(candidate => candidate.id === run.member);
               return member?.contract ? contractCheckCatalog(member.contract) : [];
-            }, packageKind: "suite", packageIdentity: snapshot.suite, definition: currentSuite ?? document.getText(), toolVersion,
+            }, packageKind: "suite", packageIdentity: snapshot.suite, ...definitionProvenance, toolVersion,
             selectedScope: message.memberIds ? [...message.memberIds].sort() : "all", sourceLabels }, excelMode);
           else await vscode.workspace.fs.writeFile(destination, new TextEncoder().encode(content!));
           notice = `Exported results to ${destination.fsPath}`;

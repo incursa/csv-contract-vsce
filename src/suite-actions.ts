@@ -40,7 +40,7 @@ const suiteManifestHeaders = ["ManifestSchema", "PackageSchemaVersion", "ToolNam
 
 function suiteManifestValues(manifest: ValidationPackageManifest): string[] {
   return [manifest.schema, String(manifest.packageSchemaVersion), manifest.tool.name, manifest.tool.version, manifest.identity.kind, manifest.identity.id,
-    manifest.identity.definitionFingerprint, manifest.run.id, manifest.run.evaluatedAt ?? "", JSON.stringify(manifest.selectedScope), JSON.stringify(manifest.sourceLabels),
+    manifest.identity.definitionFingerprint ?? "", manifest.run.id, manifest.run.evaluatedAt ?? "", JSON.stringify(manifest.selectedScope), JSON.stringify(manifest.sourceLabels),
     JSON.stringify(manifest.targets), manifest.evidence.mode, JSON.stringify(manifest.evidence.retention), String(manifest.evidence.sampled),
     String(manifest.evidence.truncated), String(manifest.evidence.evaluationComplete), String(manifest.evidence.complete), JSON.stringify(manifest.completenessNotices)];
 }

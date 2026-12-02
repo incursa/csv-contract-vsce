@@ -26,7 +26,7 @@ export interface PackageManifestOptions {
   kind?: ValidationPackageKind;
   identity?: string;
   definition?: unknown;
-  definitionFingerprint?: string;
+  definitionFingerprint?: string | null;
   toolVersion?: string;
   selectedScope?: string | string[];
   sourceLabels?: string[];
@@ -38,7 +38,7 @@ export interface ValidationPackageManifest {
   schema: typeof VALIDATION_PACKAGE_MANIFEST_SCHEMA;
   packageSchemaVersion: typeof VALIDATION_PACKAGE_SCHEMA_VERSION;
   tool: { name: "Validation Workbench"; version: string };
-  identity: { kind: ValidationPackageKind; id: string; definitionFingerprint: string };
+  identity: { kind: ValidationPackageKind; id: string; definitionFingerprint: string | null };
   run: { id: string; evaluatedAt?: string; constituentRunIds: string[] };
   selectedScope: string | string[];
   sourceLabels: string[];
@@ -59,6 +59,32 @@ export interface ValidationPackageManifest {
     complete: boolean;
   };
   completenessNotices: string[];
+}
+
+export type PackageDefinitionState = "current" | "stale" | "imported";
+
+/** Bind a package only to definition evidence that belongs to the completed run. */
+export function packageDefinitionProvenance(
+  state: PackageDefinitionState,
+  completedRunDefinition?: unknown,
+  importedFingerprint?: string | null
+): Pick<PackageManifestOptions, "definition" | "definitionFingerprint" | "notices"> {
+  if (completedRunDefinition !== undefined) return {
+    definition: completedRunDefinition,
+    ...(state === "stale" ? { notices: ["Definition fingerprint was derived from preserved completed-run definitions."] } : {})
+  };
+  if (state === "imported" && importedFingerprint) return {
+    definitionFingerprint: importedFingerprint,
+    notices: ["Definition fingerprint was retained from imported completed-run provenance."]
+  };
+  return {
+    definitionFingerprint: null,
+    notices: [state === "imported"
+      ? "Definition provenance is unavailable because the imported results did not retain an authoritative definition fingerprint."
+      : state === "stale"
+        ? "Definition provenance is unavailable because the definition changed after the completed run."
+        : "Definition provenance is unavailable for this completed run."]
+  };
 }
 
 function compare(left: string, right: string): number { return left < right ? -1 : left > right ? 1 : 0; }
@@ -105,8 +131,9 @@ export function createPackageManifest(identity: string, runs: PackageManifestRun
   const selectedScope = options.selectedScope ?? scopeFromRuns(sortedRuns);
   const normalizedSelectedScope = Array.isArray(selectedScope) ? unique(selectedScope) : redactSecrets(selectedScope);
   const safeIdentity = redactSecrets(options.identity ?? identity);
-  const definitionFingerprint = options.definitionFingerprint ?? reviewFingerprint(options.definition ?? safeIdentity);
-  if (!/^sha256-[0-9a-f]{64}$/.test(definitionFingerprint)) throw new Error("Validation package definition fingerprint is invalid.");
+  const definitionFingerprint = options.definitionFingerprint === null ? null : options.definitionFingerprint ??
+    (options.definition === undefined ? null : reviewFingerprint(options.definition));
+  if (definitionFingerprint !== null && !/^sha256-[0-9a-f]{64}$/.test(definitionFingerprint)) throw new Error("Validation package definition fingerprint is invalid.");
   const reportedIssueDetails = sortedRuns.reduce((total, run) => total + (run.result?.issueCount ?? 0), 0);
   const retainedIssueDetails = sortedRuns.reduce((total, run) => total + (run.result?.issues.length ?? 0), 0);
   const reportedOutcomes = sortedRuns.reduce((total, run) => total + (run.result?.outcomeRetention
@@ -121,6 +148,7 @@ export function createPackageManifest(identity: string, runs: PackageManifestRun
     ...(isSampled ? ["Validation used sampled evidence; completeness is limited to the selected sample."] : []),
     ...(isTruncated ? ["Evidence details were limited; aggregate counts remain authoritative where evaluation completed."] : []),
     ...(options.evidenceMode === "aggregate-only" ? ["The package intentionally excludes source-row detail and contains aggregate-only evidence."] : []),
+    ...(definitionFingerprint === null ? ["The package is not bound to an authoritative completed-run definition fingerprint."] : []),
     ...(!isEvaluationComplete ? ["One or more targets were not completely evaluated."] : []),
     ...(options.notices ?? [])
   ]);
@@ -145,7 +173,7 @@ export function createPackageManifest(identity: string, runs: PackageManifestRun
       sampled: isSampled,
       truncated: isTruncated,
       evaluationComplete: isEvaluationComplete,
-      complete: isEvaluationComplete && !isSampled && !isTruncated
+      complete: definitionFingerprint !== null && isEvaluationComplete && !isSampled && !isTruncated
     },
     completenessNotices: notices
   };
@@ -170,7 +198,7 @@ export function parsePackageManifest(value: unknown): ValidationPackageManifest 
     typeof (item as { id?: unknown }).id === "string" && !!String((item as { id?: unknown }).id).trim() &&
     ((item as { source?: unknown }).source === undefined || typeof (item as { source?: unknown }).source === "string"));
   if (tool.name !== "Validation Workbench" || typeof tool.version !== "string" || !tool.version.trim() || !["contract", "suite"].includes(String(identity.kind)) ||
-      typeof identity.id !== "string" || !identity.id.trim() || !/^sha256-[0-9a-f]{64}$/.test(String(identity.definitionFingerprint)) || typeof run.id !== "string" || !run.id.trim() ||
+      typeof identity.id !== "string" || !identity.id.trim() || !(identity.definitionFingerprint === null || /^sha256-[0-9a-f]{64}$/.test(String(identity.definitionFingerprint))) || typeof run.id !== "string" || !run.id.trim() ||
       (run.evaluatedAt !== undefined && typeof run.evaluatedAt !== "string") ||
       !Array.isArray(run.constituentRunIds) || run.constituentRunIds.some(item => typeof item !== "string") ||
       !(typeof selectedScope === "string" || Array.isArray(selectedScope) && selectedScope.every(item => typeof item === "string")) ||
@@ -182,7 +210,7 @@ export function parsePackageManifest(value: unknown): ValidationPackageManifest 
   }
   if (Number(retention.retainedIssueDetails) > Number(retention.reportedIssueDetails) ||
       Number(retention.retainedOutcomes) + Number(retention.droppedOutcomes) !== Number(retention.reportedOutcomes) ||
-      evidence.complete !== (evidence.evaluationComplete === true && evidence.sampled === false && evidence.truncated === false)) {
+      evidence.complete !== (identity.definitionFingerprint !== null && evidence.evaluationComplete === true && evidence.sampled === false && evidence.truncated === false)) {
     throw new Error("Validation package manifest completeness is inconsistent.");
   }
   return value as ValidationPackageManifest;

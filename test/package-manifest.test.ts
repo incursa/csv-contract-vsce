@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createPackageManifest, parsePackageManifest, VALIDATION_PACKAGE_MANIFEST_SCHEMA } from "../src/core/package-manifest";
+import { createPackageManifest, packageDefinitionProvenance, parsePackageManifest, VALIDATION_PACKAGE_MANIFEST_SCHEMA } from "../src/core/package-manifest";
 import type { ValidationResult } from "../src/core/model";
 
 function result(overrides: Partial<ValidationResult> = {}): ValidationResult {
@@ -22,7 +22,7 @@ test("package manifest has deterministic SHA-256 identities and canonical target
 
   assert.deepEqual(first, second);
   assert.equal(first.schema, VALIDATION_PACKAGE_MANIFEST_SCHEMA);
-  assert.match(first.identity.definitionFingerprint, /^sha256-[0-9a-f]{64}$/);
+  assert.match(first.identity.definitionFingerprint!, /^sha256-[0-9a-f]{64}$/);
   assert.deepEqual(first.targets.map(target => target.id), ["first/a.csv", "second/z.csv"]);
   assert.deepEqual(first.selectedScope, ["first", "second"]);
   assert.deepEqual(first.run.constituentRunIds, ["run-a", "run-b"]);
@@ -66,4 +66,27 @@ test("manifest emits credential-free provenance and validates imported completen
   const unsupported = structuredClone(manifest) as unknown as { packageSchemaVersion: number };
   unsupported.packageSchemaVersion = 2;
   assert.throws(() => parsePackageManifest(unsupported), /Unsupported validation package manifest schema/);
+});
+
+test("stale and imported exports never substitute an unevaluated current definition", () => {
+  const runs = [{ runId: "run-1", target: "input.csv", status: "PASS", result: result() }];
+  const authoritative = createPackageManifest("contract", runs, packageDefinitionProvenance("current", { version: 1 }));
+  assert.match(authoritative.identity.definitionFingerprint!, /^sha256-[0-9a-f]{64}$/);
+  assert.equal(authoritative.evidence.complete, true);
+
+  const stale = createPackageManifest("contract", runs, packageDefinitionProvenance("stale"));
+  assert.equal(stale.identity.definitionFingerprint, null);
+  assert.equal(stale.evidence.evaluationComplete, true, "the validation run itself completed");
+  assert.equal(stale.evidence.complete, false, "unbound definition provenance prevents a complete package");
+  assert.match(stale.completenessNotices.join(" "), /definition changed after the completed run/i);
+
+  const imported = createPackageManifest("contract", runs, packageDefinitionProvenance("imported", undefined, authoritative.identity.definitionFingerprint));
+  assert.equal(imported.identity.definitionFingerprint, authoritative.identity.definitionFingerprint);
+  assert.equal(imported.evidence.complete, true);
+  assert.match(imported.completenessNotices.join(" "), /retained from imported completed-run provenance/i);
+
+  const legacyImport = createPackageManifest("contract", runs, packageDefinitionProvenance("imported"));
+  assert.equal(legacyImport.identity.definitionFingerprint, null);
+  assert.equal(legacyImport.evidence.complete, false);
+  assert.match(legacyImport.completenessNotices.join(" "), /imported results did not retain/i);
 });
